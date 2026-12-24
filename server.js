@@ -217,7 +217,7 @@ function createApp(options = {}) {
   };
 }
 
-if (require.main === module) {
+if (require.main === module || (process.argv[1] && path.resolve(process.argv[1]) === __filename)) {
   try {
     const app = createApp();
     app.server.on('error', () => {

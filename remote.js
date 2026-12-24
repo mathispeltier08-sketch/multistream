@@ -16,7 +16,6 @@ function createRemote(options = {}) {
   function settings(input) {
     if (!input || typeof input.address !== 'string' || typeof input.password !== 'string' ||
         typeof input.certificate !== 'string' || input.certificate.length > 10000 ||
-        typeof input.streamKey !== 'string' || !/^[a-zA-Z0-9_-]{32,128}$/.test(input.streamKey) ||
         !/^[a-zA-Z0-9_-]{32,128}$/.test(input.password)) throw new Error('Adresse, certificat ou mot de passe invalide.');
     let url;
     let certificate;
@@ -39,7 +38,7 @@ function createRemote(options = {}) {
     });
     return {
       hostname: url.hostname, port: Number(url.port), address: url.host,
-      password: input.password, streamKey: input.streamKey, agent
+      password: input.password, agent
     };
   }
 
@@ -112,12 +111,10 @@ function createRemote(options = {}) {
       next = settings(input);
       const response = await call(next, 'GET', '/api/status');
       if (response.status !== 200) throw new Error('Accès au relais refusé. Vérifiez le mot de passe.');
-      const active = ['waiting', 'live', 'stopping'].includes(response.data.state);
-      if (active && typeof response.data.streamKey === 'string') next.streamKey = response.data.streamKey;
-      else {
-        const keyResponse = await call(next, 'POST', '/api/stream-key', { streamKey: next.streamKey });
-        if (keyResponse.status !== 200) throw new Error(keyResponse.data.error || 'Le relais a refusé la clé OBS.');
+      if (typeof response.data.streamKey !== 'string' || !/^[a-zA-Z0-9_-]{32,128}$/.test(response.data.streamKey)) {
+        throw new Error('Clé OBS persistante invalide sur le relais.');
       }
+      next.streamKey = response.data.streamKey;
       if (enableTunnel && !listener) {
         const candidate = net.createServer(attach);
         await new Promise((resolve, reject) => {

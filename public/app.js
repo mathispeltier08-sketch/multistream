@@ -99,36 +99,16 @@ async function refresh() {
 refresh();
 setInterval(refresh, 2000);
 
-let relayBusy = false;
-$('#relay-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  if (relayBusy) return;
-  relayBusy = true;
-  const form = event.currentTarget;
-  const values = Object.fromEntries(new FormData(form));
-  const button = form.querySelector('button');
-  button.disabled = true;
-  $('#relay-notice').hidden = true;
-  try {
-    const result = await request('/api/relay', values);
-    form.elements.password.value = '';
-    $('#relay-status').textContent = `Relais configuré : ${result.address}`;
-    await refresh();
-  } catch (error) {
-    $('#relay-notice').textContent = error.message;
-    $('#relay-notice').hidden = false;
-  } finally {
-    relayBusy = false;
-    button.disabled = false;
-  }
-});
-
 async function refreshRelay() {
   try {
     const status = await request('/api/relay');
-    if (status.connected) $('#relay-status').textContent = status.error || `Relais configuré : ${status.address}`;
+    if (status.streamKey) $('#obs-key').textContent = status.streamKey;
+    $('#relay-status').textContent = status.connected
+      ? status.error || `Relais connecté automatiquement : ${status.address}`
+      : status.error || 'Relais non connecté. Lancez le fichier de démarrage du PC.';
   } catch { $('#relay-status').textContent = 'Statut de la connexion indisponible.'; }
 }
+refreshRelay();
 setInterval(refreshRelay, 2000);
 
 let platformBusy = false;

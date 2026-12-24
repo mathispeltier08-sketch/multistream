@@ -93,6 +93,7 @@ function createApp(options = {}) {
   const passwordBytes = publicMode ? Buffer.from(password) : null;
   let destinations = load(file);
   let child = null;
+  let streamKey = 'stream';
   let state = 'idle';
   let message = '';
   let stopping = false;
@@ -123,7 +124,7 @@ function createApp(options = {}) {
     if (child) throw new Error('Une session est déjà active.');
     if (!destinations.length) throw new Error('Ajoutez au moins une destination.');
     const args = ['-hide_banner', '-loglevel', 'quiet', '-nostdin', '-progress', 'pipe:1',
-      '-listen', '1', '-i', `rtmp://127.0.0.1:${rtmpPort}/live/stream`];
+      '-listen', '1', '-i', `rtmp://127.0.0.1:${rtmpPort}/live/${streamKey}`];
     for (const target of destinations) {
       args.push('-map', '0:v:0?', '-map', '0:a:0?', '-c', 'copy', '-f', 'flv',
         outputUrl(target));
@@ -213,6 +214,13 @@ function createApp(options = {}) {
       try { body = JSON.parse(raw); } catch { return json(res, 400, { error: 'JSON invalide.' }); }
       if (pathname === '/api/start') start();
       else if (pathname === '/api/stop') stop();
+      else if (pathname === '/api/stream-key') {
+        if (child) throw new Error('Arrêtez la session avant de modifier la clé OBS.');
+        if (!body || typeof body.streamKey !== 'string' || !/^[a-zA-Z0-9_-]{32,128}$/.test(body.streamKey)) {
+          throw new Error('Clé OBS invalide.');
+        }
+        streamKey = body.streamKey;
+      }
       else if (pathname === '/api/destinations') {
         if (child) throw new Error('Arrêtez la session avant de modifier les destinations.');
         if (destinations.length >= MAX_DESTINATIONS) throw new Error('Maximum de destinations atteint.');

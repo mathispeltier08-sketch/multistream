@@ -15,6 +15,7 @@ function createRemote(options = {}) {
   function settings(input) {
     if (!input || typeof input.address !== 'string' || typeof input.password !== 'string' ||
         typeof input.certificate !== 'string' || input.certificate.length > 10000 ||
+        typeof input.streamKey !== 'string' || !/^[a-zA-Z0-9_-]{32,128}$/.test(input.streamKey) ||
         !/^[a-zA-Z0-9_-]{32,128}$/.test(input.password)) throw new Error('Adresse, certificat ou mot de passe invalide.');
     let url;
     let certificate;
@@ -107,6 +108,8 @@ function createRemote(options = {}) {
       next = settings(input);
       const response = await call(next, 'GET', '/api/status');
       if (response.status !== 200) throw new Error('Accès au relais refusé. Vérifiez le mot de passe.');
+      const keyResponse = await call(next, 'POST', '/api/stream-key', { streamKey: input.streamKey });
+      if (keyResponse.status !== 200) throw new Error(keyResponse.data.error || 'Le relais a refusé la clé OBS.');
       if (!listener) {
         const candidate = net.createServer(attach);
         await new Promise((resolve, reject) => {
@@ -123,6 +126,7 @@ function createRemote(options = {}) {
       config = next;
       error = '';
     } catch (failure) {
+      error = failure.message;
       if (next) next.agent.destroy();
       if (failure.code === 'EADDRINUSE') throw new Error('Le port OBS local est déjà utilisé.');
       throw failure;

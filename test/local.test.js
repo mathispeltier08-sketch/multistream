@@ -26,7 +26,12 @@ test('local studio serves the interface and proxies relay controls without expos
   const base = `http://127.0.0.1:${local.server.address().port}`;
   const page = await fetch(base);
   assert.equal(page.status, 200);
-  assert.match(await page.text(), /Chat groupé/);
+  const html = await page.text();
+  assert.match(html, /Chat groupé/);
+  assert.match(html, /obs-key/);
+  assert.doesNotMatch(html, /relay-form|Mot de passe du relais|Certificat public du relais/);
+  const script = await (await fetch(`${base}/app.js`)).text();
+  assert.doesNotMatch(script, /relay-form|relay-notice/);
   const remotePage = await fetch(`http://127.0.0.1:${relay.server.address().port}/`);
   assert.equal(remotePage.status, 404);
   const added = await fetch(`${base}/api/destinations`, {

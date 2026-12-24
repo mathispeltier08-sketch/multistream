@@ -21,10 +21,9 @@ Sur le **PC de stream**, dans la copie locale :
 
 ```text
 npm install
-npm start
 ```
 
-Ouvrir <http://localhost:3000/>, saisir l'adresse du serveur avec son port (par exemple `terre.hynoshield.com:33277`), le mot de passe et le certificat public, puis cliquer sur **Connecter le relais**. Avec cette connexion manuelle, la configuration et le mot de passe restent en mémoire et doivent être ressaisis après redémarrage. Le certificat vérifie l'identité du relais : si celui-ci change, récupérer à nouveau le certificat par un canal fiable avant de se reconnecter.
+Après l'installation, lance le fichier `.bat` ci-dessous : le PC se connecte au relais automatiquement et ouvre le studio. La page web ne demande pas l'adresse, le mot de passe ni le certificat. Elle sert à régler les destinations et les comptes, gérer les titres et lire le chat. Le certificat public vérifie l'identité du relais ; si celui-ci change, récupérer à nouveau le certificat par un canal fiable avant de le remplacer sur le PC.
 
 Pour connecter automatiquement le studio par double-clic sous Windows, copier `relay-cert.pem` dans le dossier du projet et y créer `demarrer-prive.bat` :
 
@@ -39,12 +38,12 @@ Remplacer l'adresse et `MOT_DE_PASSE` par ceux du relais. Conserver ce fichier p
 
 Laisser le studio et le serveur actifs pendant le direct. `PORT` change le port du studio local, `LOCAL_RTMP_PORT` le port OBS local et `RTMP_PORT` le port RTMP interne du relais.
 
-Le mode historique par tunnel SSH reste disponible si le serveur fournit un accès SSH : sans argument, `npm run start:relay` écoute sur `127.0.0.1:3001` et le studio utilise `RELAY_TUNNEL_PORT` (3001 par défaut). Sur le PC, ouvrir `ssh -N -L 127.0.0.1:3001:127.0.0.1:3001 -L 127.0.0.1:1935:127.0.0.1:1935 utilisateur@serveur`. Dans ce mode, ne pas remplir le formulaire de connexion TLS.
+Sans les arguments du `.bat`, `npm start` conserve le mode historique par tunnel SSH : le serveur écoute sur `127.0.0.1:3001` et le studio utilise `RELAY_TUNNEL_PORT` (3001 par défaut). Dans ce mode, ouvrir aussi `ssh -N -L 127.0.0.1:3001:127.0.0.1:3001 -L 127.0.0.1:1935:127.0.0.1:1935 utilisateur@serveur`.
 
 ## Diffusion
 
 1. Dans le studio, ajouter chaque destination avec son URL serveur RTMP/RTMPS et sa clé, puis cliquer sur **Démarrer le relais**. TikTok peut être ajouté de cette manière si le compte fournit une URL et une clé RTMP ; ces informations peuvent changer selon le direct et l'éligibilité du compte.
-2. Dans OBS, choisir un service personnalisé : serveur `rtmp://127.0.0.1:1935/live` (adapter à `LOCAL_RTMP_PORT` si nécessaire), clé `stream`. Démarrer le direct dans OBS.
+2. Dans OBS, choisir un service personnalisé : serveur `rtmp://127.0.0.1:1935/live` (adapter à `LOCAL_RTMP_PORT` si nécessaire). Copier dans OBS la clé aléatoire affichée par le studio sous **Clé OBS générée sur ce PC**. Le PC en génère une à chaque démarrage du studio et la transmet au relais à la connexion, puis la resynchronise avant chaque diffusion ; elle n'est pas à saisir dans la page web ni à configurer sur le serveur.
 3. Le statut passe de « En attente d'OBS » à « Diffusion en cours » lorsque FFmpeg produit une progression. Il est global : vérifier la réception sur chaque plateforme. Pour modifier les destinations, arrêter le relais ; après une déconnexion OBS, relancer la session.
 
 FFmpeg copie les pistes sans conversion : le format, la résolution et le débit OBS doivent convenir **à toutes** les plateformes. Le débit sortant du serveur correspond approximativement au débit OBS multiplié par le nombre de destinations. Vérifier la compatibilité des plateformes, notamment H.264/AAC et RTMPS. Une erreur FFmpeg ou de sortie arrête toute la session ; il n'y a pas de reconnexion automatique, transcodage ou reprise après redémarrage.
@@ -63,7 +62,7 @@ Si le port ou l'hôte du studio change, enregistrer l'origine et l'URL de redire
 
 ## Sécurité
 
-Le studio et l'entrée OBS du PC écoutent uniquement sur `127.0.0.1` et n'ont pas de mot de passe propre : un autre processus local peut y accéder. Ne pas les exposer et ne pas utiliser de machine partagée non fiable. Le relais public demande le mot de passe sur son unique port et le studio vérifie le certificat enregistré ; ne jamais désactiver cette vérification. La connexion OBS locale est transférée chiffrée vers le relais. Avec le mode historique, protéger l'accès SSH.
+Le studio et l'entrée OBS du PC écoutent uniquement sur `127.0.0.1` et n'ont pas de mot de passe propre : un autre processus local peut y accéder. Ne pas les exposer et ne pas utiliser de machine partagée non fiable. Le relais public demande le mot de passe sur son unique port et le studio vérifie le certificat enregistré ; ne jamais désactiver cette vérification. La clé OBS aléatoire est gardée en mémoire sur le PC, transmise au relais par le canal sécurisé, puis remplacée au prochain démarrage du studio. Avec le mode historique, protéger l'accès SSH.
 
 **Le mot de passe passé en argument peut apparaître dans les paramètres et journaux Pterodactyl et dans la liste des processus du serveur.** Limiter l'accès au panneau et au compte serveur, choisir un mot de passe unique et le remplacer s'il a été exposé. Ne jamais partager `data/relay-key.pem`, le mot de passe, les clés de diffusion ou des captures qui les montrent.
 

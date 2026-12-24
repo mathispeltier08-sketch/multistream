@@ -3,11 +3,12 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { execFile, spawn } = require('node:child_process');
-const { once } = require('node:events');
+const { EventEmitter, once } = require('node:events');
 const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
+const { PassThrough } = require('node:stream');
 const { promisify } = require('node:util');
 const { createApp } = require('../server');
 
@@ -32,7 +33,17 @@ test('relay starts when a loader imports the entrypoint without setting require.
 test('local CLI connects with address, password and certificate', { timeout: 15000 }, async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'multistream-cli-'));
   const password = 'abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG';
-  const relay = createApp({ port: 0, publicMode: true, password, identityDirectory: dir, file: path.join(dir, 'destinations.json') });
+  const spawned = [];
+  const relay = createApp({
+    port: 0, publicMode: true, password, identityDirectory: dir, file: path.join(dir, 'destinations.json'),
+    spawn: (program, args, options) => {
+      const child = new EventEmitter();
+      child.stdout = new PassThrough();
+      child.kill = () => { queueMicrotask(() => child.emit('close', null)); return true; };
+      spawned.push({ program, args, options, child });
+      return child;
+    }
+  });
   relay.listen();
   await once(relay.server, 'listening');
   const localPort = await freePort();
@@ -62,7 +73,17 @@ test('local CLI connects with address, password and certificate', { timeout: 150
   }
   assert.equal(status?.connected, true);
   assert.equal(status.localRtmpPort, rtmpPort);
+  assert.match(status.streamKey, /^[a-zA-Z0-9_-]{32,128}$/);
   assert.equal(JSON.stringify(status).includes(password), false);
+  async function post(route, body) {
+    const response = await fetch(`http://127.0.0.1:${localPort}${route}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    });
+    return { status: response.status, data: await response.json() };
+  }
+  assert.equal((await post('/api/destinations', { name: 'Test', url: 'rtmp://example.com/live', key: 'secret' })).status, 200);
+  assert.equal((await post('/api/start', {})).status, 200);
+  assert.ok(spawned[0].args.includes(`rtmp://127.0.0.1:${relay.status().rtmpPort}/live/${status.streamKey}`));
 });
 
 test('local CLI rejects incomplete arguments without displaying the password', async () => {

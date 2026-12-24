@@ -24,10 +24,11 @@ test('secure single-port relay requires the password and pinned certificate and 
   const relay = createApp({
     port: 0, publicMode: true, password, rtmpPort: echo.address().port,
     file: path.join(dir, 'destinations.json'), identityDirectory: dir,
-    spawn: () => {
+    spawn: (_program, args) => {
       const child = new EventEmitter();
       child.stdout = new PassThrough();
       child.kill = () => { queueMicrotask(() => child.emit('close', null)); return true; };
+      child.args = args;
       children.push(child);
       return child;
     }
@@ -70,9 +71,11 @@ test('secure single-port relay requires the password and pinned certificate and 
   assert.equal((await post('/api/relay', { address, certificate, password })).status, 200);
   const status = await (await fetch(`${localUrl}/api/relay`)).json();
   assert.equal(status.connected, true);
+  assert.match(status.streamKey, /^[a-zA-Z0-9_-]{32,128}$/);
   assert.equal(JSON.stringify(status).includes(password), false);
   assert.equal((await post('/api/destinations', { name: 'Test', url: 'rtmp://example.com/live', key: 'secret' })).status, 200);
   assert.equal((await post('/api/start', {})).data.state, 'waiting');
+  assert.ok(children[0].args.includes(`rtmp://127.0.0.1:${relay.status().rtmpPort}/live/${status.streamKey}`));
   const socket = net.createConnection({ host: '127.0.0.1', port: status.localRtmpPort });
   socket.on('error', () => {});
   await once(socket, 'connect');

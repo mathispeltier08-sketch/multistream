@@ -58,6 +58,8 @@ test('real FFmpeg relays one input over TLS to two RTMP receivers', { skip: !ffm
     address: `127.0.0.1:${app.server.address().port}`, password,
     certificate: fs.readFileSync(path.join(dir, 'relay-cert.pem'), 'utf8')
   });
+  const relayConnection = await (await fetch(`${base}/api/relay`)).json();
+  assert.match(relayConnection.streamKey, /^[a-zA-Z0-9_-]{32,128}$/);
   for (const [index, port] of [first, second].entries()) {
     const output = path.join(dir, `${index}.flv`);
     const receiver = spawn(ffmpeg, ['-y', '-loglevel', 'error', '-listen', '1', '-i',
@@ -70,7 +72,7 @@ test('real FFmpeg relays one input over TLS to two RTMP receivers', { skip: !ffm
   await new Promise(resolve => setTimeout(resolve, 600));
   const sender = spawn(ffmpeg, ['-loglevel', 'error', '-re', '-f', 'lavfi', '-i',
     'testsrc=size=160x90:rate=10', '-t', '16', '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
-    '-f', 'flv', `rtmp://127.0.0.1:${input}/live/stream`], { stdio: 'ignore' });
+    '-f', 'flv', `rtmp://127.0.0.1:${input}/live/${relayConnection.streamKey}`], { stdio: 'ignore' });
   children.push(sender);
   const senderClosed = once(sender, 'close');
   let live = false;

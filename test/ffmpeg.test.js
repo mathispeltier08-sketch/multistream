@@ -29,7 +29,6 @@ test('real FFmpeg relays a direct OBS input over RTMP to two RTMP receivers', { 
   const [relayInput, first, second] = [...ports];
   const children = [];
   const password = 'abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG';
-  const streamKey = 'pc-generated-obs-stream-key-0123456789';
   const app = createApp({
     port: 0, publicMode: true, password, rtmpPort: relayInput, ffmpeg,
     file: path.join(dir, 'destinations.json'), identityDirectory: dir
@@ -47,9 +46,11 @@ test('real FFmpeg relays a direct OBS input over RTMP to two RTMP receivers', { 
     fs.rmSync(dir, { recursive: true, force: true });
   });
   await remote.configure({
-    address: `127.0.0.1:${app.server.address().port}`, password, streamKey,
+    address: `127.0.0.1:${app.server.address().port}`, password,
     certificate: fs.readFileSync(path.join(dir, 'relay-cert.pem'), 'utf8')
   });
+  const streamKey = remote.status().streamKey;
+  assert.match(streamKey, /^[a-zA-Z0-9_-]{32,128}$/);
   async function post(route, body) {
     const response = await remote.call('POST', route, body);
     assert.equal(response.status, 200, response.data.error);

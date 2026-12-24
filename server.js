@@ -6,7 +6,7 @@ const net = require('node:net');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { randomUUID, timingSafeEqual } = require('node:crypto');
+const { randomBytes, randomUUID, timingSafeEqual } = require('node:crypto');
 const { relayIdentity } = require('./identity');
 
 const ROOT = __dirname;
@@ -79,6 +79,27 @@ function save(file, destinations) {
   }
 }
 
+function loadOrCreateStreamKey(file) {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  try {
+    const streamKey = fs.readFileSync(file, 'utf8').trim();
+    if (!/^[a-zA-Z0-9_-]{32,128}$/.test(streamKey)) throw new Error('Clé OBS persistante invalide.');
+    return streamKey;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  const streamKey = randomBytes(32).toString('base64url');
+  try {
+    fs.writeFileSync(file, `${streamKey}\n`, { mode: 0o600, flag: 'wx' });
+    return streamKey;
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    const existing = fs.readFileSync(file, 'utf8').trim();
+    if (!/^[a-zA-Z0-9_-]{32,128}$/.test(existing)) throw new Error('Clé OBS persistante invalide.');
+    return existing;
+  }
+}
+
 function createApp(options = {}) {
   const webPort = options.port ?? port(process.env.RELAY_PORT, 3001);
   const rtmpPort = options.rtmpPort ?? port(process.env.RTMP_PORT, 1935);
@@ -93,7 +114,7 @@ function createApp(options = {}) {
   const passwordBytes = publicMode ? Buffer.from(password) : null;
   let destinations = load(file);
   let child = null;
-  let streamKey = 'stream';
+  const streamKey = loadOrCreateStreamKey(options.streamKeyFile ?? path.join(path.dirname(file), 'stream-key.txt'));
   let state = 'idle';
   let message = '';
   let stopping = false;
@@ -160,10 +181,17 @@ function createApp(options = {}) {
         state = 'idle';
         message = '';
       } else {
-        state = 'error';
-        message = code === 0
-          ? 'Le flux OBS est terminé. Redémarrez la session pour diffuser à nouveau.'
-          : 'FFmpeg s’est arrêté. Vérifiez OBS, les destinations, le réseau et le port RTMP.';
+        if (publicMode && code === 0) {
+          state = 'idle';
+          message = 'OBS déconnecté. Le relais se prépare à nouveau.';
+          const retry = setTimeout(() => {
+            if (!child && !shuttingDown && !stopping) start();
+          }, 500);
+          retry.unref();
+        } else {
+          state = 'error';
+          message = 'FFmpeg s’est arrêté. Vérifiez OBS, les destinations, le réseau et le port RTMP.';
+        }
       }
       stopping = false;
     });
@@ -214,13 +242,6 @@ function createApp(options = {}) {
       try { body = JSON.parse(raw); } catch { return json(res, 400, { error: 'JSON invalide.' }); }
       if (pathname === '/api/start') start();
       else if (pathname === '/api/stop') stop();
-      else if (pathname === '/api/stream-key') {
-        if (!body || typeof body.streamKey !== 'string' || !/^[a-zA-Z0-9_-]{32,128}$/.test(body.streamKey)) {
-          throw new Error('Clé OBS invalide.');
-        }
-        if (child && body.streamKey !== streamKey) throw new Error('Arrêtez la session avant de modifier la clé OBS.');
-        streamKey = body.streamKey;
-      }
       else if (pathname === '/api/destinations') {
         if (child) throw new Error('Arrêtez la session avant de modifier les destinations.');
         if (destinations.length >= MAX_DESTINATIONS) throw new Error('Maximum de destinations atteint.');
@@ -295,6 +316,9 @@ function createApp(options = {}) {
     });
   }) : apiServer;
   if (publicMode) apiServer.on('error', error => server.emit('error', error));
+  if (publicMode) server.once('listening', () => {
+    if (destinations.length) start();
+  });
   return {
     server, apiServer, status,
     listen: () => {
@@ -332,7 +356,7 @@ if (require.main === module || (process.argv[1] && path.resolve(process.argv[1])
     });
     app.listen();
     app.server.on('listening', () => console.log(args.length
-      ? `API HTTPS et entrée RTMP actives sur le port ${app.server.address().port}. Certificat public : data/relay-cert.pem`
+      ? `API HTTPS et entrée RTMP actives sur le port ${app.server.address().port}. Clé OBS persistante : ${app.status().streamKey}`
       : `Relais : http://127.0.0.1:${app.server.address().port}`));
     for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => app.close());
   } catch {

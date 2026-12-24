@@ -23,9 +23,9 @@ Sur le **PC de stream**, dans la copie locale :
 npm install
 ```
 
-La page web est facultative pendant le direct. Pour la lancer, crée `demarrer-prive.bat` avec les arguments ci-dessous ; elle se connecte au relais automatiquement, sans demander les identifiants dans la page. Elle sert à régler les destinations et les comptes, gérer les titres et lire le chat. Le certificat public vérifie l'identité du relais ; si celui-ci change, récupérer à nouveau le certificat par un canal fiable avant de le remplacer sur le PC.
+**Aucun programme ni fenêtre du PC n'est nécessaire pour diffuser.** Le Node.js du serveur garde la configuration, génère et conserve la clé OBS dans `data/stream-key.txt`, puis démarre FFmpeg automatiquement avec les destinations sauvegardées. La clé persistante apparaît aussi dans la console HynoShield au démarrage. Copie-la une fois dans OBS ; elle ne change pas lorsque Node.js redémarre.
 
-Pour connecter automatiquement le studio par double-clic sous Windows, copier `relay-cert.pem` dans le dossier du projet et y créer `demarrer-prive.bat` :
+Le studio web est facultatif et sert aux réglages, titres et chats. Pour le lancer sur le PC, copier `relay-cert.pem` dans le dossier du projet et créer `demarrer-prive.bat` :
 
 ```bat
 @echo off
@@ -34,28 +34,17 @@ node local.js --address terre.hynoshield.com:33277 --password MOT_DE_PASSE --cer
 pause
 ```
 
-Remplacer l'adresse et `MOT_DE_PASSE` par ceux du relais. Conserver ces fichiers privés : le mot de passe y est écrit en clair et apparaît dans les arguments du processus. Ne pas les partager ni les committer. Les fichiers `demarrer-prive.bat` et `demarrer-stream.bat` sont ignorés par Git, mais cela ne protège pas un fichier déjà suivi.
-
-Pour démarrer le relais **sans ouvrir le studio web**, crée aussi `demarrer-stream.bat` :
-
-```bat
-@echo off
-cd /d "%~dp0"
-node prepare-stream.js --address terre.hynoshield.com:33277 --password MOT_DE_PASSE --certificate "relay-cert.pem"
-pause
-```
-
-Il génère une clé OBS sur le PC, la transmet au relais par HTTPS, démarre la distribution avec les destinations déjà configurées sur le serveur et affiche l'adresse RTMP ainsi que la clé. Cette commande n'ouvre pas le studio et ne transporte pas la vidéo.
+Remplacer l'adresse et `MOT_DE_PASSE` par ceux du relais. Conserver ce fichier privé : le mot de passe y est écrit en clair et apparaît dans les arguments du processus. Ne pas le partager ni le committer. `demarrer-prive.bat` est ignoré par Git, mais cela ne protège pas un fichier déjà suivi. Le certificat public vérifie l'identité du relais ; s'il change, récupérer le certificat mis à jour par un canal fiable.
 
 `PORT` change le port local du studio ; `RTMP_PORT` change le port RTMP interne au conteneur.
 
 ## Diffusion
 
-1. Configure une fois les destinations dans le studio (URL RTMP/RTMPS et clé de chaque plateforme). Elles sont conservées sur le serveur dans `data/destinations.json`. TikTok peut être ajouté si le compte fournit une URL et une clé RTMP.
-2. Lance `demarrer-stream.bat` avant OBS. Dans OBS, choisis un service personnalisé et utilise l'adresse RTMP et la clé affichées par la commande. OBS envoie directement au serveur ; le navigateur et le studio ne sont pas dans le chemin vidéo.
-3. Le relais utilise FFmpeg en copie de flux (`-c copy`) : aucune piste vidéo ou audio n'est décodée ni réencodée. Il distribue les pistes reçues vers chaque destination. Pour arrêter la distribution ou modifier la clé, utilise le studio si disponible ou redémarre le relais.
+1. Configure une fois les destinations dans le studio (URL RTMP/RTMPS et clé de chaque plateforme). Elles sont conservées sur le serveur dans `data/destinations.json`. TikTok peut être ajouté si le compte fournit une URL et une clé RTMP. Au prochain démarrage du Node.js, le relais se lance automatiquement si des destinations sont enregistrées. Si tu ajoutes des destinations pendant que le serveur tourne et qu'il est à l'arrêt, clique une fois sur **Démarrer le relais**.
+2. Dans OBS, choisis un service personnalisé : serveur `rtmp://terre.hynoshield.com:33277/live`, clé égale au contenu de `data/stream-key.txt` (ou à la valeur affichée dans la console HynoShield). Enregistre ces paramètres dans OBS ; la clé ne change pas au redémarrage du Node.js.
+3. OBS envoie directement au serveur ; aucun navigateur ou studio sur le PC n'est dans le chemin vidéo. Le relais utilise FFmpeg en copie de flux (`-c copy`) : aucune piste vidéo ou audio n'est décodée ni réencodée.
 
-FFmpeg copie les pistes sans conversion : le format, la résolution et le débit OBS doivent convenir **à toutes** les plateformes. Le débit sortant du serveur correspond approximativement au débit OBS multiplié par le nombre de destinations. Vérifier la compatibilité des plateformes, notamment H.264/AAC et RTMPS. Une erreur FFmpeg ou de sortie arrête toute la session ; il n'y a pas de reconnexion automatique, transcodage ou reprise après redémarrage.
+FFmpeg copie les pistes sans conversion : le format, la résolution et le débit OBS doivent convenir **à toutes** les plateformes. Le débit sortant du serveur correspond approximativement au débit OBS multiplié par le nombre de destinations. Vérifier la compatibilité des plateformes, notamment H.264/AAC et RTMPS. Une erreur FFmpeg ou de sortie arrête la session sans tentative automatique ; en revanche, une déconnexion normale d'OBS fait préparer une nouvelle entrée RTMP. Il n'y a pas de transcodage.
 
 ## Titres et chat groupé
 
@@ -71,7 +60,7 @@ Si le port ou l'hôte du studio change, enregistrer l'origine et l'URL de redire
 
 ## Sécurité
 
-Le studio écoute uniquement sur `127.0.0.1` et n'a pas de mot de passe propre : ne pas l'exposer. L'API publique demande le mot de passe et le client vérifie le certificat TLS. La clé OBS aléatoire est transmise au relais par HTTPS. **Le protocole RTMP direct utilisé par OBS n'est pas chiffré** : la vidéo et la clé OBS peuvent être observées sur le réseau. La copie de flux évite le réencodage, mais ne chiffre pas le transport.
+Le studio écoute uniquement sur `127.0.0.1` et n'a pas de mot de passe propre : ne pas l'exposer. L'API publique demande le mot de passe et le client vérifie le certificat TLS. **Le protocole RTMP direct utilisé par OBS n'est pas chiffré** : la vidéo et la clé OBS peuvent être observées sur le réseau. La clé persistante est stockée en clair dans `data/stream-key.txt` et affichée dans la console HynoShield ; protège l'accès aux fichiers et aux journaux. La copie de flux évite le réencodage, mais ne chiffre pas le transport.
 
 **Le mot de passe passé en argument peut apparaître dans les paramètres et journaux Pterodactyl et dans la liste des processus du serveur.** Limiter l'accès au panneau et au compte serveur, choisir un mot de passe unique et le remplacer s'il a été exposé. Ne jamais partager `data/relay-key.pem`, le mot de passe, les clés de diffusion ou des captures qui les montrent.
 

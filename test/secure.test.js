@@ -79,8 +79,7 @@ test('secure single-port relay requires the password and pinned certificate and 
   assert.ok(children[0].args.includes(`rtmp://127.0.0.1:${relay.status().rtmpPort}/live/${status.streamKey}`));
   const secondClient = createRemote({ enableTunnel: false });
   await secondClient.configure({
-    address, password, certificate,
-    streamKey: 'second-client-generated-stream-key-012345'
+    address, password, certificate
   });
   assert.equal(secondClient.status().streamKey, status.streamKey);
   secondClient.close();

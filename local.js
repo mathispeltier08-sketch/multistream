@@ -1,7 +1,6 @@
 'use strict';
 
 const http = require('node:http');
-const { randomBytes } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createPlatforms } = require('./platforms');
@@ -20,8 +19,6 @@ function createLocal(options = {}) {
     localPort: options.localRtmpPort ?? readPort(process.env.LOCAL_RTMP_PORT, 1935),
     enableTunnel: options.enableTunnel ?? false
   });
-  const generatedStreamKey = options.streamKey ?? randomBytes(32).toString('base64url');
-  const streamKey = () => remote.status().streamKey || generatedStreamKey;
   let requireRemote = options.requireRemote ?? false;
   const platforms = options.platforms ?? createPlatforms();
   const relayFetch = options.fetch ?? fetch;
@@ -51,7 +48,7 @@ function createLocal(options = {}) {
       if (req.method === 'GET' && pathname === '/api/relay') {
         const status = remote.status();
         return json(res, 200, {
-          ...status, streamKey: streamKey(),
+          ...status,
           ...(status.connected ? { rtmpUrl: `rtmp://${status.address}/live` } : {})
         });
       }
@@ -69,7 +66,7 @@ function createLocal(options = {}) {
       }
       if (req.method === 'POST' && pathname === '/api/relay') {
         requireRemote = true;
-        await remote.configure({ ...body, streamKey: generatedStreamKey });
+        await remote.configure(body);
         return json(res, 200, remote.status());
       }
       if (req.method === 'POST' && pathname.startsWith('/api/platforms/')) {
@@ -87,33 +84,12 @@ function createLocal(options = {}) {
       if (!relayRoutes.has(pathname) || !((pathname === '/api/status' && req.method === 'GET') || (pathname !== '/api/status' && req.method === 'POST'))) {
         return json(res, 404, { error: 'Introuvable.' });
       }
-      if (req.method === 'POST' && pathname === '/api/start') {
-        if (remote.isConfigured()) {
-          let configured;
-          try { configured = await remote.call('POST', '/api/stream-key', { streamKey: streamKey() }); }
-          catch (failure) { return json(res, 503, { error: failure.message }); }
-          if (configured.status !== 200) {
-            return json(res, 503, { error: configured.data.error || 'Le relais a refusé la clé OBS.' });
-          }
-        } else {
-          if (requireRemote) return json(res, 503, { error: 'Relais sécurisé non connecté. Vérifiez sa configuration.' });
-          let configured;
-          try {
-            configured = await relayFetch(`http://127.0.0.1:${relayPort}/api/stream-key`, {
-              method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ streamKey: streamKey() }), signal: AbortSignal.timeout(10000)
-            });
-          } catch { return json(res, 503, { error: 'Impossible de transmettre la clé OBS au relais.' }); }
-          if (!configured.ok) return json(res, 503, { error: 'Le relais a refusé la clé OBS.' });
-        }
-      }
       if (remote.isConfigured()) {
         let result;
         try { result = await remote.call(req.method, pathname, req.method === 'POST' ? body : undefined); }
         catch (failure) { return json(res, 503, { error: failure.message }); }
         if (result.status === 200) {
           result.data.rtmpUrl = `rtmp://${remote.status().address}/live`;
-          result.data.streamKey = streamKey();
         }
         return json(res, result.status, result.data);
       }
@@ -138,7 +114,7 @@ function createLocal(options = {}) {
   });
   return {
     server, listen: () => server.listen(port, '127.0.0.1'),
-    configureRelay: input => remote.configure({ ...input, streamKey: generatedStreamKey }),
+    configureRelay: input => remote.configure(input),
     close: () => { platforms.close(); remote.close(); server.close(); }
   };
 }
@@ -170,7 +146,7 @@ if (require.main === module) {
     app.server.on('listening', () => {
       console.log(`Studio : http://localhost:${app.server.address().port}`);
       if (relay) app.configureRelay(relay)
-        .then(() => console.log('Relais connecté. Clé OBS générée sur ce PC.'))
+        .then(() => console.log('Relais connecté.'))
         .catch(error => console.error(`Connexion au relais impossible : ${error.code ? 'erreur locale.' : error.message}`));
     });
     for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => app.close());

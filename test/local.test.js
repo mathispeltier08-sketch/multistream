@@ -1,0 +1,41 @@
+'use strict';
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { once } = require('node:events');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { createLocal } = require('../local');
+const { createApp } = require('../server');
+
+test('local studio serves the interface and proxies relay controls without exposing the interface on the relay', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'multistream-local-'));
+  const relay = createApp({ port: 0, file: path.join(dir, 'destinations.json') });
+  relay.listen();
+  await once(relay.server, 'listening');
+  const local = createLocal({ port: 0, relayPort: relay.server.address().port });
+  local.listen();
+  await once(local.server, 'listening');
+  t.after(async () => {
+    local.close();
+    relay.close();
+    await Promise.all([once(local.server, 'close'), once(relay.server, 'close')]);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const base = `http://127.0.0.1:${local.server.address().port}`;
+  const page = await fetch(base);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /Chat groupé/);
+  const remotePage = await fetch(`http://127.0.0.1:${relay.server.address().port}/`);
+  assert.equal(remotePage.status, 404);
+  const added = await fetch(`${base}/api/destinations`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'TikTok', url: 'rtmps://example.com/live', key: 'secret' })
+  });
+  assert.equal(added.status, 200);
+  assert.equal((await added.json()).destinations[0].name, 'TikTok');
+  assert.equal((await fetch(`${base}/api/status`)).status, 200);
+  assert.equal((await fetch(`${base}/api/platforms`, { headers: { Origin: 'https://evil.example' } })).status, 403);
+  assert.equal((await fetch(`${base}/api/platforms`)).status, 200);
+});

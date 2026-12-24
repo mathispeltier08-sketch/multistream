@@ -1,0 +1,14 @@
+{
+  "name": "multistream",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Studio local et relais OBS vers plusieurs destinations RTMP",
+  "scripts": {
+    "start": "node local.js",
+    "start:relay": "node server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

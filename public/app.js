@@ -85,7 +85,7 @@ async function refresh() {
     if (!busy) render(data);
   } catch {
     relayOnline = false;
-    localError = 'Connexion impossible. Vérifiez le serveur et le tunnel SSH.';
+    localError = 'Relais inaccessible. Vérifiez sa connexion et sa configuration.';
     connectionError = true;
     if (current) render(current);
     else {
@@ -98,6 +98,38 @@ async function refresh() {
 }
 refresh();
 setInterval(refresh, 2000);
+
+let relayBusy = false;
+$('#relay-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (relayBusy) return;
+  relayBusy = true;
+  const form = event.currentTarget;
+  const values = Object.fromEntries(new FormData(form));
+  const button = form.querySelector('button');
+  button.disabled = true;
+  $('#relay-notice').hidden = true;
+  try {
+    const result = await request('/api/relay', values);
+    form.elements.password.value = '';
+    $('#relay-status').textContent = `Relais configuré : ${result.address}`;
+    await refresh();
+  } catch (error) {
+    $('#relay-notice').textContent = error.message;
+    $('#relay-notice').hidden = false;
+  } finally {
+    relayBusy = false;
+    button.disabled = false;
+  }
+});
+
+async function refreshRelay() {
+  try {
+    const status = await request('/api/relay');
+    if (status.connected) $('#relay-status').textContent = status.error || `Relais configuré : ${status.address}`;
+  } catch { $('#relay-status').textContent = 'Statut de la connexion indisponible.'; }
+}
+setInterval(refreshRelay, 2000);
 
 let platformBusy = false;
 let platformError = '';

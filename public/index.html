@@ -21,7 +21,15 @@
     <div id="notice" role="alert" hidden></div>
     <section class="panel">
       <div class="section-title"><div><p class="eyebrow">01 / DIFFUSION</p><h2>Votre studio</h2></div></div>
-      <p>Connectez le tunnel SSH, configurez vos destinations, démarrez le relais, puis lancez votre direct dans OBS.</p>
+      <p>Connectez le relais, configurez vos destinations, puis lancez votre direct dans OBS.</p>
+      <form id="relay-form" class="relay-form">
+        <label>Adresse du serveur<input name="address" placeholder="serveur.example:33277" required></label>
+        <label>Mot de passe du relais<input name="password" type="password" autocomplete="off" required></label>
+        <label>Certificat public du relais<textarea name="certificate" rows="5" placeholder="-----BEGIN CERTIFICATE-----" required></textarea></label>
+        <button type="submit" class="secondary">Connecter le relais</button>
+      </form>
+      <p id="relay-status" class="hint">Récupérez le certificat public dans data/relay-cert.pem sur le serveur.</p>
+      <p id="relay-notice" class="hint" role="alert" hidden></p>
       <div class="obs">
         <div><small>SERVEUR OBS</small><code id="obs-url">rtmp://127.0.0.1:1935/live</code></div>
         <div><small>CLÉ OBS</small><code>stream</code></div>
@@ -78,7 +86,7 @@
       <div id="chat" class="chat" aria-live="polite"></div>
       <p id="chat-empty" class="hint">Aucun message reçu pour le moment.</p>
     </section>
-    <footer>Studio sur ce PC · Relais distant par tunnel SSH privé</footer>
+    <footer>Studio sur ce PC · Connexion chiffrée au relais</footer>
   </main>
 </body>
 </html>

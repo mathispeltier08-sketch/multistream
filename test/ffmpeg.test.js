@@ -9,6 +9,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { createApp } = require('../server');
+const { createLocal } = require('../local');
 
 const ffmpeg = process.env.FFMPEG_TEST_PATH;
 
@@ -21,30 +22,42 @@ async function freePort() {
   return port;
 }
 
-test('real FFmpeg relays one input to two RTMP receivers', { skip: !ffmpeg, timeout: 60000 }, async t => {
+test('real FFmpeg relays one input over TLS to two RTMP receivers', { skip: !ffmpeg, timeout: 60000 }, async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'multistream-ffmpeg-'));
   const ports = new Set();
-  while (ports.size < 3) ports.add(await freePort());
-  const [input, first, second] = [...ports];
+  while (ports.size < 4) ports.add(await freePort());
+  const [input, relayInput, first, second] = [...ports];
   const children = [];
-  const app = createApp({ port: 0, rtmpPort: input, ffmpeg, file: path.join(dir, 'destinations.json') });
+  const password = 'abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG';
+  const app = createApp({
+    port: 0, publicMode: true, password, rtmpPort: relayInput, ffmpeg,
+    file: path.join(dir, 'destinations.json'), identityDirectory: dir
+  });
   app.listen();
   await once(app.server, 'listening');
+  const local = createLocal({ port: 0, localRtmpPort: input });
+  local.listen();
+  await once(local.server, 'listening');
   t.after(async () => {
+    local.close();
     app.close();
     for (const child of children) if (child.exitCode === null) child.kill();
-    await once(app.server, 'close');
+    await Promise.all([once(local.server, 'close'), once(app.server, 'close')]);
     await Promise.all(children.map(child => child.exitCode !== null || child.signalCode !== null
       ? Promise.resolve() : once(child, 'close')));
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  const base = `http://127.0.0.1:${app.server.address().port}`;
+  const base = `http://127.0.0.1:${local.server.address().port}`;
   async function post(route, body) {
     const response = await fetch(base + route, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body)
     });
     assert.equal(response.status, 200);
   }
+  await post('/api/relay', {
+    address: `127.0.0.1:${app.server.address().port}`, password,
+    certificate: fs.readFileSync(path.join(dir, 'relay-cert.pem'), 'utf8')
+  });
   for (const [index, port] of [first, second].entries()) {
     const output = path.join(dir, `${index}.flv`);
     const receiver = spawn(ffmpeg, ['-y', '-loglevel', 'error', '-listen', '1', '-i',

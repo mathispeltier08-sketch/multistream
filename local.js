@@ -4,6 +4,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createPlatforms } = require('./platforms');
+const { createRemote } = require('./remote');
 
 function readPort(value, fallback) {
   const parsed = value === undefined ? fallback : Number(value);
@@ -14,6 +15,7 @@ function readPort(value, fallback) {
 function createLocal(options = {}) {
   const port = options.port ?? readPort(process.env.PORT, 3000);
   const relayPort = options.relayPort ?? readPort(process.env.RELAY_TUNNEL_PORT, 3001);
+  const remote = options.remote ?? createRemote({ localPort: options.localRtmpPort ?? readPort(process.env.LOCAL_RTMP_PORT, 1935) });
   const platforms = options.platforms ?? createPlatforms();
   const relayFetch = options.fetch ?? fetch;
   const assets = new Map([
@@ -39,6 +41,7 @@ function createLocal(options = {}) {
         return res.end(content);
       }
       if (req.method === 'GET' && pathname === '/api/platforms') return json(res, 200, platforms.status());
+      if (req.method === 'GET' && pathname === '/api/relay') return json(res, 200, remote.status());
       let body;
       if (req.method === 'POST') {
         if ((req.headers['content-type'] || '').split(';')[0].trim().toLowerCase() !== 'application/json') {
@@ -50,6 +53,10 @@ function createLocal(options = {}) {
           if (Buffer.byteLength(raw) > 16384) return json(res, 413, { error: 'Requête trop volumineuse.' });
         }
         try { body = JSON.parse(raw); } catch { return json(res, 400, { error: 'JSON invalide.' }); }
+      }
+      if (req.method === 'POST' && pathname === '/api/relay') {
+        await remote.configure(body);
+        return json(res, 200, remote.status());
       }
       if (req.method === 'POST' && pathname.startsWith('/api/platforms/')) {
         if (!body || typeof body !== 'object' || Array.isArray(body)) return json(res, 400, { error: 'Requête invalide.' });
@@ -65,6 +72,13 @@ function createLocal(options = {}) {
       }
       if (!relayRoutes.has(pathname) || !((pathname === '/api/status' && req.method === 'GET') || (pathname !== '/api/status' && req.method === 'POST'))) {
         return json(res, 404, { error: 'Introuvable.' });
+      }
+      if (remote.isConfigured()) {
+        let result;
+        try { result = await remote.call(req.method, pathname, req.method === 'POST' ? body : undefined); }
+        catch (failure) { return json(res, 503, { error: failure.message }); }
+        if (result.status === 200) result.data.rtmpPort = remote.status().localRtmpPort;
+        return json(res, result.status, result.data);
       }
       let response;
       try {
@@ -86,7 +100,7 @@ function createLocal(options = {}) {
   });
   return {
     server, listen: () => server.listen(port, '127.0.0.1'),
-    close: () => { platforms.close(); server.close(); }
+    close: () => { platforms.close(); remote.close(); server.close(); }
   };
 }
 

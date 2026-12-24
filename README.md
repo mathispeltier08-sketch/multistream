@@ -24,16 +24,18 @@ npm install
 npm start
 ```
 
-Ouvrir <http://localhost:3000/>, saisir l'adresse du serveur avec son port (par exemple `terre.hynoshield.com:33277`), le mot de passe et le certificat public, puis cliquer sur **Connecter le relais**. La configuration et le mot de passe restent en mémoire sur le PC et doivent être ressaisis après redémarrage du studio. Le certificat vérifie l'identité du relais : si celui-ci change, récupérer à nouveau le certificat par un canal fiable avant de se reconnecter.
+Ouvrir <http://localhost:3000/>, saisir l'adresse du serveur avec son port (par exemple `terre.hynoshield.com:33277`), le mot de passe et le certificat public, puis cliquer sur **Connecter le relais**. Avec cette connexion manuelle, la configuration et le mot de passe restent en mémoire et doivent être ressaisis après redémarrage. Le certificat vérifie l'identité du relais : si celui-ci change, récupérer à nouveau le certificat par un canal fiable avant de se reconnecter.
 
-Pour lancer le studio par double-clic sous Windows, créer un fichier `.bat` dans le dossier du projet :
+Pour connecter automatiquement le studio par double-clic sous Windows, copier `relay-cert.pem` dans le dossier du projet et y créer `demarrer-prive.bat` :
 
 ```bat
 @echo off
 cd /d "%~dp0"
-call npm start
+node local.js --address terre.hynoshield.com:33277 --password MOT_DE_PASSE --certificate "relay-cert.pem"
 pause
 ```
+
+Remplacer l'adresse et `MOT_DE_PASSE` par ceux du relais. Conserver ce fichier privé : le mot de passe y est écrit en clair et apparaît dans les arguments du processus. Ne pas le partager ni le committer. Le fichier `demarrer-prive.bat` est ignoré par Git, mais cela ne protège pas un fichier déjà suivi. Le studio ne se rabat pas sur une connexion non chiffrée si la connexion sécurisée échoue.
 
 Laisser le studio et le serveur actifs pendant le direct. `PORT` change le port du studio local, `LOCAL_RTMP_PORT` le port OBS local et `RTMP_PORT` le port RTMP interne du relais.
 

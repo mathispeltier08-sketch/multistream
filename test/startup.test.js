@@ -2,21 +2,77 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { execFile } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
 const { once } = require('node:events');
+const fs = require('node:fs');
 const net = require('node:net');
+const os = require('node:os');
 const path = require('node:path');
 const { promisify } = require('node:util');
+const { createApp } = require('../server');
 
-test('relay starts when a loader imports the entrypoint without setting require.main', async () => {
+async function freePort() {
   const listener = net.createServer();
   listener.listen(0, '127.0.0.1');
   await once(listener, 'listening');
   const port = listener.address().port;
   await new Promise(resolve => listener.close(resolve));
+  return port;
+}
+
+test('relay starts when a loader imports the entrypoint without setting require.main', async () => {
+  const port = await freePort();
   const server = path.join(__dirname, '..', 'server.js');
   const { stdout } = await promisify(execFile)(process.execPath, [
     '-e', 'require(process.argv[1]); setTimeout(() => process.exit(0), 500)', server
   ], { env: { ...process.env, RELAY_PORT: String(port) }, timeout: 5000 });
   assert.match(stdout, new RegExp(`Relais : http://127\\.0\\.0\\.1:${port}`));
+});
+
+test('local CLI connects with address, password and certificate', { timeout: 15000 }, async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'multistream-cli-'));
+  const password = 'abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG';
+  const relay = createApp({ port: 0, publicMode: true, password, identityDirectory: dir, file: path.join(dir, 'destinations.json') });
+  relay.listen();
+  await once(relay.server, 'listening');
+  const localPort = await freePort();
+  let rtmpPort = await freePort();
+  while (rtmpPort === localPort) rtmpPort = await freePort();
+  const child = spawn(process.execPath, [
+    path.join(__dirname, '..', 'local.js'), '--address', `127.0.0.1:${relay.server.address().port}`,
+    '--password', password, '--certificate', path.join(dir, 'relay-cert.pem')
+  ], { env: { ...process.env, PORT: String(localPort), LOCAL_RTMP_PORT: String(rtmpPort) }, stdio: 'ignore' });
+  const childClosed = once(child, 'close');
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    await childClosed;
+    relay.close();
+    await once(relay.server, 'close');
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  let status;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${localPort}/api/relay`, { signal: AbortSignal.timeout(500) });
+      status = await response.json();
+      if (status.connected) break;
+    } catch { /* Le processus peut encore démarrer. */ }
+    if (child.exitCode !== null) break;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.equal(status?.connected, true);
+  assert.equal(status.localRtmpPort, rtmpPort);
+  assert.equal(JSON.stringify(status).includes(password), false);
+});
+
+test('local CLI rejects incomplete arguments without displaying the password', async () => {
+  const password = 'abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG';
+  await assert.rejects(promisify(execFile)(process.execPath, [
+    path.join(__dirname, '..', 'local.js'), '--address', '127.0.0.1:33277', '--password', password
+  ]), error => {
+    assert.equal(error.code, 1);
+    assert.match(error.stderr, /Impossible de démarrer/);
+    assert.equal(`${error.stdout}${error.stderr}`.includes(password), false);
+    return true;
+  });
 });

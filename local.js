@@ -16,6 +16,7 @@ function createLocal(options = {}) {
   const port = options.port ?? readPort(process.env.PORT, 3000);
   const relayPort = options.relayPort ?? readPort(process.env.RELAY_TUNNEL_PORT, 3001);
   const remote = options.remote ?? createRemote({ localPort: options.localRtmpPort ?? readPort(process.env.LOCAL_RTMP_PORT, 1935) });
+  let requireRemote = options.requireRemote ?? false;
   const platforms = options.platforms ?? createPlatforms();
   const relayFetch = options.fetch ?? fetch;
   const assets = new Map([
@@ -55,6 +56,7 @@ function createLocal(options = {}) {
         try { body = JSON.parse(raw); } catch { return json(res, 400, { error: 'JSON invalide.' }); }
       }
       if (req.method === 'POST' && pathname === '/api/relay') {
+        requireRemote = true;
         await remote.configure(body);
         return json(res, 200, remote.status());
       }
@@ -80,6 +82,7 @@ function createLocal(options = {}) {
         if (result.status === 200) result.data.rtmpPort = remote.status().localRtmpPort;
         return json(res, result.status, result.data);
       }
+      if (requireRemote) return json(res, 503, { error: 'Relais sécurisé non connecté. Vérifiez sa configuration.' });
       let response;
       try {
         response = await relayFetch(`http://127.0.0.1:${relayPort}${pathname}`, {
@@ -100,22 +103,44 @@ function createLocal(options = {}) {
   });
   return {
     server, listen: () => server.listen(port, '127.0.0.1'),
+    configureRelay: input => remote.configure(input),
     close: () => { platforms.close(); remote.close(); server.close(); }
   };
 }
 
 if (require.main === module) {
   try {
-    const app = createLocal();
+    const args = process.argv.slice(2);
+    const values = {};
+    for (let index = 0; index < args.length; index += 2) {
+      const name = args[index];
+      if (!['--address', '--password', '--certificate'].includes(name) ||
+          values[name] !== undefined || !args[index + 1]) throw new Error('Arguments invalides.');
+      values[name] = args[index + 1];
+    }
+    let relay;
+    if (args.length) {
+      if (!values['--address'] || !values['--password'] || !values['--certificate']) throw new Error('Arguments incomplets.');
+      relay = {
+        address: values['--address'], password: values['--password'],
+        certificate: fs.readFileSync(values['--certificate'], 'utf8')
+      };
+    }
+    const app = createLocal({ requireRemote: !!relay });
     app.server.on('error', () => {
       console.error('Impossible de démarrer le studio local. Vérifiez le port et les permissions.');
       process.exitCode = 1;
     });
     app.listen();
-    app.server.on('listening', () => console.log(`Studio : http://localhost:${app.server.address().port}`));
+    app.server.on('listening', () => {
+      console.log(`Studio : http://localhost:${app.server.address().port}`);
+      if (relay) app.configureRelay(relay)
+        .then(() => console.log('Relais connecté.'))
+        .catch(error => console.error(`Connexion au relais impossible : ${error.code ? 'erreur locale.' : error.message}`));
+    });
     for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => app.close());
   } catch {
-    console.error('Impossible de démarrer : configuration ou port invalide.');
+    console.error('Impossible de démarrer : arguments, certificat ou port invalide.');
     process.exitCode = 1;
   }
 }

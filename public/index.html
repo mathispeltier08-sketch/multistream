@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Multistream</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <p class="eyebrow">STUDIO CONNECTÉ</p>
+        <h1>Multistream<span>.</span></h1>
+        <p>Un seul flux OBS, toutes vos destinations.</p>
+      </div>
+      <div class="status"><span id="dot" class="dot"></span><span id="status">Connexion…</span></div>
+    </header>
+
+    <div id="notice" role="alert" hidden></div>
+    <section class="panel">
+      <div class="section-title"><div><p class="eyebrow">01 / DIFFUSION</p><h2>Votre studio</h2></div></div>
+      <p>Connectez le tunnel SSH, configurez vos destinations, démarrez le relais, puis lancez votre direct dans OBS.</p>
+      <div class="obs">
+        <div><small>SERVEUR OBS</small><code id="obs-url">rtmp://127.0.0.1:1935/live</code></div>
+        <div><small>CLÉ OBS</small><code>stream</code></div>
+      </div>
+      <div class="actions">
+        <button id="start" type="button">Démarrer le relais</button>
+        <button id="stop" class="secondary" type="button">Arrêter</button>
+      </div>
+      <p class="hint">Le statut est global : vérifiez la réception sur chaque plateforme.</p>
+    </section>
+
+    <section class="panel">
+      <div class="section-title"><div><p class="eyebrow">02 / DESTINATIONS</p><h2>Vos plateformes</h2></div><span id="count" class="count">0</span></div>
+      <ul id="destinations"></ul>
+      <p id="empty" class="empty">Aucune destination pour le moment.</p>
+      <form id="form">
+        <label>Nom<input name="name" maxlength="80" placeholder="Ma plateforme" required></label>
+        <label>URL du serveur<input name="url" maxlength="2048" placeholder="rtmps://serveur.example/live" required></label>
+        <label>Clé de diffusion<input name="key" type="password" maxlength="1024" autocomplete="off" placeholder="Votre clé privée" required></label>
+        <button type="submit" class="secondary">Ajouter la destination</button>
+      </form>
+      <p class="hint">Les clés sont stockées en clair sur le serveur et ne sont pas affichées après l’ajout.</p>
+    </section>
+    <footer>Connexion au serveur via un tunnel SSH privé</footer>
+  </main>
+</body>
+</html>

@@ -32,6 +32,7 @@ form { display: grid; grid-template-columns: 1fr 2fr 1.5fr; gap: 12px; align-ite
 label { font-size: .8rem; color: #ccc9d9; font-weight: 600; }
 input { display: block; width: 100%; margin-top: 8px; padding: 12px; border: 1px solid #454357; border-radius: 8px; background: #101119; color: white; font: inherit; }
 select { display: block; width: 100%; margin-top: 8px; padding: 12px; border: 1px solid #454357; border-radius: 8px; background: #101119; color: white; font: inherit; }
+textarea { display: block; width: 100%; margin-top: 8px; padding: 12px; border: 1px solid #454357; border-radius: 8px; background: #101119; color: white; font: inherit; resize: vertical; }
 form button { grid-column: 1 / -1; justify-self: start; }
 #notice, #platform-notice { margin-top: 24px; padding: 14px; border: 1px solid #8e4751; border-radius: 10px; background: #361f29; color: #ffd8dc; }
 .platform { border-top: 1px solid #30313f; margin-top: 22px; padding-top: 20px; }

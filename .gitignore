@@ -1,2 +1,5 @@
 data/
 node_modules/
+demarrer-prive.bat
+demarrer-stream.bat
+relay-cert.pem

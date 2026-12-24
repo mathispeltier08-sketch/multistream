@@ -9,6 +9,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { createApp } = require('../server');
+const { createRemote } = require('../remote');
 
 const ffmpeg = process.env.FFMPEG_TEST_PATH;
 
@@ -21,16 +22,23 @@ async function freePort() {
   return port;
 }
 
-test('real FFmpeg relays one input to two RTMP receivers', { skip: !ffmpeg, timeout: 60000 }, async t => {
+test('real FFmpeg relays a direct OBS input over RTMP to two RTMP receivers', { skip: !ffmpeg, timeout: 60000 }, async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'multistream-ffmpeg-'));
   const ports = new Set();
   while (ports.size < 3) ports.add(await freePort());
-  const [input, first, second] = [...ports];
+  const [relayInput, first, second] = [...ports];
   const children = [];
-  const app = createApp({ port: 0, rtmpPort: input, ffmpeg, file: path.join(dir, 'destinations.json') });
+  const password = 'abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG';
+  const streamKey = 'pc-generated-obs-stream-key-0123456789';
+  const app = createApp({
+    port: 0, publicMode: true, password, rtmpPort: relayInput, ffmpeg,
+    file: path.join(dir, 'destinations.json'), identityDirectory: dir
+  });
   app.listen();
   await once(app.server, 'listening');
+  const remote = createRemote({ localPort: 0 });
   t.after(async () => {
+    remote.close();
     app.close();
     for (const child of children) if (child.exitCode === null) child.kill();
     await once(app.server, 'close');
@@ -38,12 +46,13 @@ test('real FFmpeg relays one input to two RTMP receivers', { skip: !ffmpeg, time
       ? Promise.resolve() : once(child, 'close')));
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  const base = `http://127.0.0.1:${app.server.address().port}`;
+  await remote.configure({
+    address: `127.0.0.1:${app.server.address().port}`, password, streamKey,
+    certificate: fs.readFileSync(path.join(dir, 'relay-cert.pem'), 'utf8')
+  });
   async function post(route, body) {
-    const response = await fetch(base + route, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body)
-    });
-    assert.equal(response.status, 200);
+    const response = await remote.call('POST', route, body);
+    assert.equal(response.status, 200, response.data.error);
   }
   for (const [index, port] of [first, second].entries()) {
     const output = path.join(dir, `${index}.flv`);
@@ -57,7 +66,7 @@ test('real FFmpeg relays one input to two RTMP receivers', { skip: !ffmpeg, time
   await new Promise(resolve => setTimeout(resolve, 600));
   const sender = spawn(ffmpeg, ['-loglevel', 'error', '-re', '-f', 'lavfi', '-i',
     'testsrc=size=160x90:rate=10', '-t', '16', '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
-    '-f', 'flv', `rtmp://127.0.0.1:${input}/live/stream`], { stdio: 'ignore' });
+    '-f', 'flv', `rtmp://127.0.0.1:${app.server.address().port}/live/${streamKey}`], { stdio: 'ignore' });
   children.push(sender);
   const senderClosed = once(sender, 'close');
   let live = false;

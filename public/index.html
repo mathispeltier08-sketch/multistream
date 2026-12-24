@@ -21,10 +21,11 @@
     <div id="notice" role="alert" hidden></div>
     <section class="panel">
       <div class="section-title"><div><p class="eyebrow">01 / DIFFUSION</p><h2>Votre studio</h2></div></div>
-      <p>Connectez le tunnel SSH, configurez vos destinations, démarrez le relais, puis lancez votre direct dans OBS.</p>
+      <p>OBS envoie directement le flux au serveur ; ce studio est facultatif pendant le direct. Utilisez-le pour régler les destinations et comptes, les titres et le chat.</p>
+      <p id="relay-status" class="hint">En attente de la connexion automatique du relais.</p>
       <div class="obs">
         <div><small>SERVEUR OBS</small><code id="obs-url">rtmp://127.0.0.1:1935/live</code></div>
-        <div><small>CLÉ OBS</small><code>stream</code></div>
+        <div><small>CLÉ OBS GÉNÉRÉE SUR CE PC</small><code id="obs-key">Initialisation…</code></div>
       </div>
       <div class="actions">
         <button id="start" type="button" disabled>Démarrer le relais</button>
@@ -78,7 +79,7 @@
       <div id="chat" class="chat" aria-live="polite"></div>
       <p id="chat-empty" class="hint">Aucun message reçu pour le moment.</p>
     </section>
-    <footer>Studio sur ce PC · Relais distant par tunnel SSH privé</footer>
+    <footer>Studio sur ce PC · Connexion chiffrée au relais</footer>
   </main>
 </body>
 </html>

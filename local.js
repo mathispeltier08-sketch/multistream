@@ -1,9 +1,11 @@
 'use strict';
 
 const http = require('node:http');
+const { randomBytes } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createPlatforms } = require('./platforms');
+const { createRemote } = require('./remote');
 
 function readPort(value, fallback) {
   const parsed = value === undefined ? fallback : Number(value);
@@ -14,6 +16,13 @@ function readPort(value, fallback) {
 function createLocal(options = {}) {
   const port = options.port ?? readPort(process.env.PORT, 3000);
   const relayPort = options.relayPort ?? readPort(process.env.RELAY_TUNNEL_PORT, 3001);
+  const remote = options.remote ?? createRemote({
+    localPort: options.localRtmpPort ?? readPort(process.env.LOCAL_RTMP_PORT, 1935),
+    enableTunnel: options.enableTunnel ?? false
+  });
+  const generatedStreamKey = options.streamKey ?? randomBytes(32).toString('base64url');
+  const streamKey = () => remote.status().streamKey || generatedStreamKey;
+  let requireRemote = options.requireRemote ?? false;
   const platforms = options.platforms ?? createPlatforms();
   const relayFetch = options.fetch ?? fetch;
   const assets = new Map([
@@ -39,6 +48,13 @@ function createLocal(options = {}) {
         return res.end(content);
       }
       if (req.method === 'GET' && pathname === '/api/platforms') return json(res, 200, platforms.status());
+      if (req.method === 'GET' && pathname === '/api/relay') {
+        const status = remote.status();
+        return json(res, 200, {
+          ...status, streamKey: streamKey(),
+          ...(status.connected ? { rtmpUrl: `rtmp://${status.address}/live` } : {})
+        });
+      }
       let body;
       if (req.method === 'POST') {
         if ((req.headers['content-type'] || '').split(';')[0].trim().toLowerCase() !== 'application/json') {
@@ -50,6 +66,11 @@ function createLocal(options = {}) {
           if (Buffer.byteLength(raw) > 16384) return json(res, 413, { error: 'Requête trop volumineuse.' });
         }
         try { body = JSON.parse(raw); } catch { return json(res, 400, { error: 'JSON invalide.' }); }
+      }
+      if (req.method === 'POST' && pathname === '/api/relay') {
+        requireRemote = true;
+        await remote.configure({ ...body, streamKey: generatedStreamKey });
+        return json(res, 200, remote.status());
       }
       if (req.method === 'POST' && pathname.startsWith('/api/platforms/')) {
         if (!body || typeof body !== 'object' || Array.isArray(body)) return json(res, 400, { error: 'Requête invalide.' });
@@ -66,6 +87,37 @@ function createLocal(options = {}) {
       if (!relayRoutes.has(pathname) || !((pathname === '/api/status' && req.method === 'GET') || (pathname !== '/api/status' && req.method === 'POST'))) {
         return json(res, 404, { error: 'Introuvable.' });
       }
+      if (req.method === 'POST' && pathname === '/api/start') {
+        if (remote.isConfigured()) {
+          let configured;
+          try { configured = await remote.call('POST', '/api/stream-key', { streamKey: streamKey() }); }
+          catch (failure) { return json(res, 503, { error: failure.message }); }
+          if (configured.status !== 200) {
+            return json(res, 503, { error: configured.data.error || 'Le relais a refusé la clé OBS.' });
+          }
+        } else {
+          if (requireRemote) return json(res, 503, { error: 'Relais sécurisé non connecté. Vérifiez sa configuration.' });
+          let configured;
+          try {
+            configured = await relayFetch(`http://127.0.0.1:${relayPort}/api/stream-key`, {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ streamKey: streamKey() }), signal: AbortSignal.timeout(10000)
+            });
+          } catch { return json(res, 503, { error: 'Impossible de transmettre la clé OBS au relais.' }); }
+          if (!configured.ok) return json(res, 503, { error: 'Le relais a refusé la clé OBS.' });
+        }
+      }
+      if (remote.isConfigured()) {
+        let result;
+        try { result = await remote.call(req.method, pathname, req.method === 'POST' ? body : undefined); }
+        catch (failure) { return json(res, 503, { error: failure.message }); }
+        if (result.status === 200) {
+          result.data.rtmpUrl = `rtmp://${remote.status().address}/live`;
+          result.data.streamKey = streamKey();
+        }
+        return json(res, result.status, result.data);
+      }
+      if (requireRemote) return json(res, 503, { error: 'Relais sécurisé non connecté. Vérifiez sa configuration.' });
       let response;
       try {
         response = await relayFetch(`http://127.0.0.1:${relayPort}${pathname}`, {
@@ -75,7 +127,7 @@ function createLocal(options = {}) {
           signal: AbortSignal.timeout(10000)
         });
       } catch {
-        return json(res, 503, { error: 'Relais inaccessible. Vérifiez le serveur distant et le tunnel SSH.' });
+        return json(res, 503, { error: 'Relais inaccessible. Vérifiez le serveur distant et le mode de connexion.' });
       }
       let result;
       try { result = await response.json(); } catch { return json(res, 502, { error: 'Réponse du relais invalide.' }); }
@@ -86,22 +138,44 @@ function createLocal(options = {}) {
   });
   return {
     server, listen: () => server.listen(port, '127.0.0.1'),
-    close: () => { platforms.close(); server.close(); }
+    configureRelay: input => remote.configure({ ...input, streamKey: generatedStreamKey }),
+    close: () => { platforms.close(); remote.close(); server.close(); }
   };
 }
 
 if (require.main === module) {
   try {
-    const app = createLocal();
+    const args = process.argv.slice(2);
+    const values = {};
+    for (let index = 0; index < args.length; index += 2) {
+      const name = args[index];
+      if (!['--address', '--password', '--certificate'].includes(name) ||
+          values[name] !== undefined || !args[index + 1]) throw new Error('Arguments invalides.');
+      values[name] = args[index + 1];
+    }
+    let relay;
+    if (args.length) {
+      if (!values['--address'] || !values['--password'] || !values['--certificate']) throw new Error('Arguments incomplets.');
+      relay = {
+        address: values['--address'], password: values['--password'],
+        certificate: fs.readFileSync(values['--certificate'], 'utf8')
+      };
+    }
+    const app = createLocal({ requireRemote: !!relay });
     app.server.on('error', () => {
       console.error('Impossible de démarrer le studio local. Vérifiez le port et les permissions.');
       process.exitCode = 1;
     });
     app.listen();
-    app.server.on('listening', () => console.log(`Studio : http://localhost:${app.server.address().port}`));
+    app.server.on('listening', () => {
+      console.log(`Studio : http://localhost:${app.server.address().port}`);
+      if (relay) app.configureRelay(relay)
+        .then(() => console.log('Relais connecté. Clé OBS générée sur ce PC.'))
+        .catch(error => console.error(`Connexion au relais impossible : ${error.code ? 'erreur locale.' : error.message}`));
+    });
     for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => app.close());
   } catch {
-    console.error('Impossible de démarrer : configuration ou port invalide.');
+    console.error('Impossible de démarrer : arguments, certificat ou port invalide.');
     process.exitCode = 1;
   }
 }

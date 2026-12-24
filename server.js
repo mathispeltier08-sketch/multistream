@@ -1,10 +1,13 @@
 'use strict';
 
 const http = require('node:http');
+const https = require('node:https');
+const net = require('node:net');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, timingSafeEqual } = require('node:crypto');
+const { relayIdentity } = require('./identity');
 
 const ROOT = __dirname;
 const MAX_BODY = 16 * 1024;
@@ -82,16 +85,37 @@ function createApp(options = {}) {
   const file = options.file ?? path.join(ROOT, 'data', 'destinations.json');
   const spawnProcess = options.spawn ?? spawn;
   const ffmpeg = options.ffmpeg ?? process.env.FFMPEG_PATH ?? 'ffmpeg';
+  const publicMode = options.publicMode ?? false;
+  const password = options.password;
+  if (publicMode && (typeof password !== 'string' || !/^[a-zA-Z0-9_-]{32,128}$/.test(password))) {
+    throw new Error('Mot de passe invalide.');
+  }
+  const passwordBytes = publicMode ? Buffer.from(password) : null;
   let destinations = load(file);
   let child = null;
+  let streamKey = 'stream';
   let state = 'idle';
   let message = '';
   let stopping = false;
   let shuttingDown = false;
+  let tunnel = null;
+
+  function authorized(req) {
+    const header = req.headers.authorization || '';
+    const token = header.startsWith('Bearer ') ? Buffer.from(header.slice(7)) : Buffer.alloc(0);
+    return token.length === passwordBytes.length && timingSafeEqual(token, passwordBytes);
+  }
+
+  function closeTunnel() {
+    if (!tunnel) return;
+    tunnel.client.destroy();
+    tunnel.upstream.destroy();
+    tunnel = null;
+  }
 
   function status() {
     return {
-      state, message, rtmpPort,
+      state, message, rtmpPort, streamKey,
       destinations: destinations.map(({ id, name }) => ({ id, name }))
     };
   }
@@ -100,7 +124,7 @@ function createApp(options = {}) {
     if (child) throw new Error('Une session est déjà active.');
     if (!destinations.length) throw new Error('Ajoutez au moins une destination.');
     const args = ['-hide_banner', '-loglevel', 'quiet', '-nostdin', '-progress', 'pipe:1',
-      '-listen', '1', '-i', `rtmp://127.0.0.1:${rtmpPort}/live/stream`];
+      '-listen', '1', '-i', `rtmp://127.0.0.1:${rtmpPort}/live/${streamKey}`];
     for (const target of destinations) {
       args.push('-map', '0:v:0?', '-map', '0:a:0?', '-c', 'copy', '-f', 'flv',
         outputUrl(target));
@@ -146,6 +170,7 @@ function createApp(options = {}) {
   }
 
   function stop() {
+    closeTunnel();
     if (!child) { state = 'idle'; message = ''; return; }
     stopping = true;
     state = 'stopping';
@@ -161,12 +186,16 @@ function createApp(options = {}) {
     res.end(JSON.stringify(body));
   }
 
-  const server = http.createServer(async (req, res) => {
-    if (!/^(?:127\.0\.0\.1|localhost)(?::\d{1,5})?$/.test(req.headers.host || '')) {
-      return json(res, 403, { error: 'Hôte non autorisé.' });
-    }
-    if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) {
-      return json(res, 403, { error: 'Origine non autorisée.' });
+  const handler = async (req, res) => {
+    if (publicMode) {
+      if (req.headers.origin || !authorized(req)) return json(res, 401, { error: 'Accès refusé.' });
+    } else {
+      if (!/^(?:127\.0\.0\.1|localhost)(?::\d{1,5})?$/.test(req.headers.host || '')) {
+        return json(res, 403, { error: 'Hôte non autorisé.' });
+      }
+      if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) {
+        return json(res, 403, { error: 'Origine non autorisée.' });
+      }
     }
     res.setHeader('Content-Security-Policy', "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
     try {
@@ -185,6 +214,13 @@ function createApp(options = {}) {
       try { body = JSON.parse(raw); } catch { return json(res, 400, { error: 'JSON invalide.' }); }
       if (pathname === '/api/start') start();
       else if (pathname === '/api/stop') stop();
+      else if (pathname === '/api/stream-key') {
+        if (!body || typeof body.streamKey !== 'string' || !/^[a-zA-Z0-9_-]{32,128}$/.test(body.streamKey)) {
+          throw new Error('Clé OBS invalide.');
+        }
+        if (child && body.streamKey !== streamKey) throw new Error('Arrêtez la session avant de modifier la clé OBS.');
+        streamKey = body.streamKey;
+      }
       else if (pathname === '/api/destinations') {
         if (child) throw new Error('Arrêtez la session avant de modifier les destinations.');
         if (destinations.length >= MAX_DESTINATIONS) throw new Error('Maximum de destinations atteint.');
@@ -205,30 +241,102 @@ function createApp(options = {}) {
       if (error.code) return json(res, 500, { error: 'Erreur locale. Vérifiez les permissions et la configuration.' });
       return json(res, 400, { error: error.message });
     }
+  };
+  const apiServer = publicMode
+    ? https.createServer(options.identity ?? relayIdentity(options.identityDirectory ?? path.join(ROOT, 'data')), handler)
+    : http.createServer(handler);
+  if (publicMode) apiServer.on('connect', (req, client, head) => {
+    if (req.url !== '/stream' || req.headers.origin || !authorized(req)) {
+      client.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    if (!child || stopping || tunnel) {
+      client.end('HTTP/1.1 409 Conflict\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    client.pause();
+    const upstream = net.createConnection({ host: '127.0.0.1', port: rtmpPort });
+    const current = { client, upstream };
+    tunnel = current;
+    let connected = false;
+    upstream.on('connect', () => {
+      connected = true;
+      client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+      if (head.length) upstream.write(head);
+      client.pipe(upstream);
+      upstream.pipe(client);
+      client.resume();
+    });
+    upstream.on('error', () => {
+      if (!connected) client.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
+      else client.destroy();
+    });
+    client.on('error', () => upstream.destroy());
+    client.on('close', () => { upstream.destroy(); if (tunnel === current) tunnel = null; });
+    upstream.on('close', () => { if (connected) client.destroy(); if (tunnel === current) tunnel = null; });
   });
+  const server = publicMode ? net.createServer(client => {
+    client.once('data', first => {
+      client.pause();
+      const targetPort = first[0] === 0x16 ? apiServer.address()?.port
+        : first[0] === 0x03 ? rtmpPort : undefined;
+      if (!targetPort) return client.destroy();
+      const upstream = net.createConnection({ host: '127.0.0.1', port: targetPort });
+      upstream.once('connect', () => {
+        upstream.write(first);
+        client.pipe(upstream);
+        upstream.pipe(client);
+        client.resume();
+      });
+      client.on('error', () => upstream.destroy());
+      client.on('close', () => upstream.destroy());
+      upstream.on('error', () => client.destroy());
+      upstream.on('close', () => client.destroy());
+    });
+  }) : apiServer;
+  if (publicMode) apiServer.on('error', error => server.emit('error', error));
   return {
-    server, status,
-    listen: () => server.listen(webPort, '127.0.0.1'),
+    server, apiServer, status,
+    listen: () => {
+      if (!publicMode) return server.listen(webPort, '127.0.0.1');
+      apiServer.listen(0, '127.0.0.1', () => server.listen(webPort, '0.0.0.0'));
+      return server;
+    },
     close: () => {
       shuttingDown = true;
+      closeTunnel();
       if (child) child.kill();
       server.close();
+      if (publicMode) apiServer.close();
     }
   };
 }
 
-if (require.main === module) {
+if (require.main === module || (process.argv[1] && path.resolve(process.argv[1]) === __filename)) {
   try {
-    const app = createApp();
+    const args = process.argv.slice(2);
+    let publicPort;
+    let password;
+    for (let index = 0; index < args.length; index += 2) {
+      if (args[index] === '--port' && publicPort === undefined) publicPort = args[index + 1];
+      else if (args[index] === '--password' && password === undefined) password = args[index + 1];
+      else throw new Error('Arguments invalides.');
+    }
+    if (args.length && (!publicPort || !password)) throw new Error('Arguments invalides.');
+    const app = args.length
+      ? createApp({ publicMode: true, port: port(publicPort), password })
+      : createApp();
     app.server.on('error', () => {
       console.error('Impossible de démarrer le serveur relais. Vérifiez le port et les permissions.');
       process.exitCode = 1;
     });
     app.listen();
-    app.server.on('listening', () => console.log(`Relais : http://127.0.0.1:${app.server.address().port}`));
+    app.server.on('listening', () => console.log(args.length
+      ? `API HTTPS et entrée RTMP actives sur le port ${app.server.address().port}. Certificat public : data/relay-cert.pem`
+      : `Relais : http://127.0.0.1:${app.server.address().port}`));
     for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => app.close());
   } catch {
-    console.error('Impossible de démarrer : configuration ou port invalide.');
+    console.error('Impossible de démarrer : configuration, certificat, port ou mot de passe invalide.');
     process.exitCode = 1;
   }
 }

@@ -1,6 +1,6 @@
 # Multistream
 
-Deux applications Node.js : un **studio web sur le PC de stream** (destinations, titres et chat) et un **relais sur le serveur distant** (réception OBS et distribution RTMP avec FFmpeg). Le studio et le relais peuvent communiquer par une connexion TLS authentifiée sur un seul port TCP, adaptée à Pterodactyl.
+Deux applications Node.js : un **studio web facultatif sur le PC** (destinations, titres et chat) et un **relais sur le serveur distant** (réception RTMP directe d'OBS et distribution RTMP avec FFmpeg). OBS envoie la vidéo directement au serveur ; le studio n'a pas besoin d'être lancé pendant le direct. L'API du relais utilise HTTPS et RTMP partage le même port TCP par démultiplexage de protocole.
 
 ## Préparation
 
@@ -15,7 +15,7 @@ Deux applications Node.js : un **studio web sur le PC de stream** (destinations,
 3. Dans les arguments supplémentaires du panneau, saisir `--port 33277 --password MOT_DE_PASSE`, en remplaçant le port par celui attribué et `MOT_DE_PASSE` par la valeur générée. Le mot de passe doit comporter 32 à 128 lettres, chiffres, `_` ou `-`.
 4. Démarrer le serveur. Au premier lancement, il crée `data/relay-cert.pem` (certificat public) et `data/relay-key.pem` (clé privée). Depuis le gestionnaire de fichiers Pterodactyl ou SFTP, copier **le contenu de `relay-cert.pem` uniquement** sur le PC. Vérifier l'adresse du panneau et sa connexion HTTPS avant de récupérer le certificat.
 
-Le relais écoute sur le port TCP attribué, sur toutes les interfaces du conteneur ; l'authentification est obligatoire et les échanges sont chiffrés. FFmpeg doit être installé sur le serveur et accessible via `PATH` ou la variable `FFMPEG_PATH`. Si le panneau ne lance pas `npm install`, installer les dépendances avec son mécanisme de déploiement. La disponibilité de FFmpeg et les ports dépendent de l'hébergeur.
+Le relais écoute sur le port TCP attribué, sur toutes les interfaces du conteneur. L'API est authentifiée et chiffrée ; FFmpeg doit être installé sur le serveur et accessible via `PATH` ou la variable `FFMPEG_PATH`. Si le panneau ne lance pas `npm install`, installer les dépendances avec son mécanisme de déploiement. La disponibilité de FFmpeg et des connexions TCP dépend de l'hébergeur.
 
 Sur le **PC de stream**, dans la copie locale :
 
@@ -23,7 +23,7 @@ Sur le **PC de stream**, dans la copie locale :
 npm install
 ```
 
-Après l'installation, lance le fichier `.bat` ci-dessous : le PC se connecte au relais automatiquement et ouvre le studio. La page web ne demande pas l'adresse, le mot de passe ni le certificat. Elle sert à régler les destinations et les comptes, gérer les titres et lire le chat. Le certificat public vérifie l'identité du relais ; si celui-ci change, récupérer à nouveau le certificat par un canal fiable avant de le remplacer sur le PC.
+La page web est facultative pendant le direct. Pour la lancer, crée `demarrer-prive.bat` avec les arguments ci-dessous ; elle se connecte au relais automatiquement, sans demander les identifiants dans la page. Elle sert à régler les destinations et les comptes, gérer les titres et lire le chat. Le certificat public vérifie l'identité du relais ; si celui-ci change, récupérer à nouveau le certificat par un canal fiable avant de le remplacer sur le PC.
 
 Pour connecter automatiquement le studio par double-clic sous Windows, copier `relay-cert.pem` dans le dossier du projet et y créer `demarrer-prive.bat` :
 
@@ -34,17 +34,26 @@ node local.js --address terre.hynoshield.com:33277 --password MOT_DE_PASSE --cer
 pause
 ```
 
-Remplacer l'adresse et `MOT_DE_PASSE` par ceux du relais. Conserver ce fichier privé : le mot de passe y est écrit en clair et apparaît dans les arguments du processus. Ne pas le partager ni le committer. Le fichier `demarrer-prive.bat` est ignoré par Git, mais cela ne protège pas un fichier déjà suivi. Le studio ne se rabat pas sur une connexion non chiffrée si la connexion sécurisée échoue.
+Remplacer l'adresse et `MOT_DE_PASSE` par ceux du relais. Conserver ces fichiers privés : le mot de passe y est écrit en clair et apparaît dans les arguments du processus. Ne pas les partager ni les committer. Les fichiers `demarrer-prive.bat` et `demarrer-stream.bat` sont ignorés par Git, mais cela ne protège pas un fichier déjà suivi.
 
-Laisser le studio et le serveur actifs pendant le direct. `PORT` change le port du studio local, `LOCAL_RTMP_PORT` le port OBS local et `RTMP_PORT` le port RTMP interne du relais.
+Pour démarrer le relais **sans ouvrir le studio web**, crée aussi `demarrer-stream.bat` :
 
-Sans les arguments du `.bat`, `npm start` conserve le mode historique par tunnel SSH : le serveur écoute sur `127.0.0.1:3001` et le studio utilise `RELAY_TUNNEL_PORT` (3001 par défaut). Dans ce mode, ouvrir aussi `ssh -N -L 127.0.0.1:3001:127.0.0.1:3001 -L 127.0.0.1:1935:127.0.0.1:1935 utilisateur@serveur`.
+```bat
+@echo off
+cd /d "%~dp0"
+node prepare-stream.js --address terre.hynoshield.com:33277 --password MOT_DE_PASSE --certificate "relay-cert.pem"
+pause
+```
+
+Il génère une clé OBS sur le PC, la transmet au relais par HTTPS, démarre la distribution avec les destinations déjà configurées sur le serveur et affiche l'adresse RTMP ainsi que la clé. Cette commande n'ouvre pas le studio et ne transporte pas la vidéo.
+
+`PORT` change le port local du studio ; `RTMP_PORT` change le port RTMP interne au conteneur.
 
 ## Diffusion
 
-1. Dans le studio, ajouter chaque destination avec son URL serveur RTMP/RTMPS et sa clé, puis cliquer sur **Démarrer le relais**. TikTok peut être ajouté de cette manière si le compte fournit une URL et une clé RTMP ; ces informations peuvent changer selon le direct et l'éligibilité du compte.
-2. Dans OBS, choisir un service personnalisé : serveur `rtmp://127.0.0.1:1935/live` (adapter à `LOCAL_RTMP_PORT` si nécessaire). Copier dans OBS la clé aléatoire affichée par le studio sous **Clé OBS générée sur ce PC**. Le PC en génère une à chaque démarrage du studio et la transmet au relais à la connexion, puis la resynchronise avant chaque diffusion ; elle n'est pas à saisir dans la page web ni à configurer sur le serveur.
-3. Le statut passe de « En attente d'OBS » à « Diffusion en cours » lorsque FFmpeg produit une progression. Il est global : vérifier la réception sur chaque plateforme. Pour modifier les destinations, arrêter le relais ; après une déconnexion OBS, relancer la session.
+1. Configure une fois les destinations dans le studio (URL RTMP/RTMPS et clé de chaque plateforme). Elles sont conservées sur le serveur dans `data/destinations.json`. TikTok peut être ajouté si le compte fournit une URL et une clé RTMP.
+2. Lance `demarrer-stream.bat` avant OBS. Dans OBS, choisis un service personnalisé et utilise l'adresse RTMP et la clé affichées par la commande. OBS envoie directement au serveur ; le navigateur et le studio ne sont pas dans le chemin vidéo.
+3. Le relais utilise FFmpeg en copie de flux (`-c copy`) : aucune piste vidéo ou audio n'est décodée ni réencodée. Il distribue les pistes reçues vers chaque destination. Pour arrêter la distribution ou modifier la clé, utilise le studio si disponible ou redémarre le relais.
 
 FFmpeg copie les pistes sans conversion : le format, la résolution et le débit OBS doivent convenir **à toutes** les plateformes. Le débit sortant du serveur correspond approximativement au débit OBS multiplié par le nombre de destinations. Vérifier la compatibilité des plateformes, notamment H.264/AAC et RTMPS. Une erreur FFmpeg ou de sortie arrête toute la session ; il n'y a pas de reconnexion automatique, transcodage ou reprise après redémarrage.
 
@@ -62,7 +71,7 @@ Si le port ou l'hôte du studio change, enregistrer l'origine et l'URL de redire
 
 ## Sécurité
 
-Le studio et l'entrée OBS du PC écoutent uniquement sur `127.0.0.1` et n'ont pas de mot de passe propre : un autre processus local peut y accéder. Ne pas les exposer et ne pas utiliser de machine partagée non fiable. Le relais public demande le mot de passe sur son unique port et le studio vérifie le certificat enregistré ; ne jamais désactiver cette vérification. La clé OBS aléatoire est gardée en mémoire sur le PC, transmise au relais par le canal sécurisé, puis remplacée au prochain démarrage du studio. Avec le mode historique, protéger l'accès SSH.
+Le studio écoute uniquement sur `127.0.0.1` et n'a pas de mot de passe propre : ne pas l'exposer. L'API publique demande le mot de passe et le client vérifie le certificat TLS. La clé OBS aléatoire est transmise au relais par HTTPS. **Le protocole RTMP direct utilisé par OBS n'est pas chiffré** : la vidéo et la clé OBS peuvent être observées sur le réseau. La copie de flux évite le réencodage, mais ne chiffre pas le transport.
 
 **Le mot de passe passé en argument peut apparaître dans les paramètres et journaux Pterodactyl et dans la liste des processus du serveur.** Limiter l'accès au panneau et au compte serveur, choisir un mot de passe unique et le remplacer s'il a été exposé. Ne jamais partager `data/relay-key.pem`, le mot de passe, les clés de diffusion ou des captures qui les montrent.
 

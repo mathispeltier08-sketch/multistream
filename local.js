@@ -16,8 +16,12 @@ function readPort(value, fallback) {
 function createLocal(options = {}) {
   const port = options.port ?? readPort(process.env.PORT, 3000);
   const relayPort = options.relayPort ?? readPort(process.env.RELAY_TUNNEL_PORT, 3001);
-  const remote = options.remote ?? createRemote({ localPort: options.localRtmpPort ?? readPort(process.env.LOCAL_RTMP_PORT, 1935) });
-  const streamKey = options.streamKey ?? randomBytes(32).toString('base64url');
+  const remote = options.remote ?? createRemote({
+    localPort: options.localRtmpPort ?? readPort(process.env.LOCAL_RTMP_PORT, 1935),
+    enableTunnel: options.enableTunnel ?? false
+  });
+  const generatedStreamKey = options.streamKey ?? randomBytes(32).toString('base64url');
+  const streamKey = () => remote.status().streamKey || generatedStreamKey;
   let requireRemote = options.requireRemote ?? false;
   const platforms = options.platforms ?? createPlatforms();
   const relayFetch = options.fetch ?? fetch;
@@ -44,7 +48,13 @@ function createLocal(options = {}) {
         return res.end(content);
       }
       if (req.method === 'GET' && pathname === '/api/platforms') return json(res, 200, platforms.status());
-      if (req.method === 'GET' && pathname === '/api/relay') return json(res, 200, { ...remote.status(), streamKey });
+      if (req.method === 'GET' && pathname === '/api/relay') {
+        const status = remote.status();
+        return json(res, 200, {
+          ...status, streamKey: streamKey(),
+          ...(status.connected ? { rtmpUrl: `rtmp://${status.address}/live` } : {})
+        });
+      }
       let body;
       if (req.method === 'POST') {
         if ((req.headers['content-type'] || '').split(';')[0].trim().toLowerCase() !== 'application/json') {
@@ -59,7 +69,7 @@ function createLocal(options = {}) {
       }
       if (req.method === 'POST' && pathname === '/api/relay') {
         requireRemote = true;
-        await remote.configure({ ...body, streamKey });
+        await remote.configure({ ...body, streamKey: generatedStreamKey });
         return json(res, 200, remote.status());
       }
       if (req.method === 'POST' && pathname.startsWith('/api/platforms/')) {
@@ -80,7 +90,7 @@ function createLocal(options = {}) {
       if (req.method === 'POST' && pathname === '/api/start') {
         if (remote.isConfigured()) {
           let configured;
-          try { configured = await remote.call('POST', '/api/stream-key', { streamKey }); }
+          try { configured = await remote.call('POST', '/api/stream-key', { streamKey: streamKey() }); }
           catch (failure) { return json(res, 503, { error: failure.message }); }
           if (configured.status !== 200) {
             return json(res, 503, { error: configured.data.error || 'Le relais a refusé la clé OBS.' });
@@ -91,7 +101,7 @@ function createLocal(options = {}) {
           try {
             configured = await relayFetch(`http://127.0.0.1:${relayPort}/api/stream-key`, {
               method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ streamKey }), signal: AbortSignal.timeout(10000)
+              body: JSON.stringify({ streamKey: streamKey() }), signal: AbortSignal.timeout(10000)
             });
           } catch { return json(res, 503, { error: 'Impossible de transmettre la clé OBS au relais.' }); }
           if (!configured.ok) return json(res, 503, { error: 'Le relais a refusé la clé OBS.' });
@@ -101,8 +111,10 @@ function createLocal(options = {}) {
         let result;
         try { result = await remote.call(req.method, pathname, req.method === 'POST' ? body : undefined); }
         catch (failure) { return json(res, 503, { error: failure.message }); }
-        if (result.status === 200) result.data.rtmpPort = remote.status().localRtmpPort;
-        if (result.status === 200) result.data.streamKey = streamKey;
+        if (result.status === 200) {
+          result.data.rtmpUrl = `rtmp://${remote.status().address}/live`;
+          result.data.streamKey = streamKey();
+        }
         return json(res, result.status, result.data);
       }
       if (requireRemote) return json(res, 503, { error: 'Relais sécurisé non connecté. Vérifiez sa configuration.' });
@@ -115,7 +127,7 @@ function createLocal(options = {}) {
           signal: AbortSignal.timeout(10000)
         });
       } catch {
-        return json(res, 503, { error: 'Relais inaccessible. Vérifiez le serveur distant et le tunnel SSH.' });
+        return json(res, 503, { error: 'Relais inaccessible. Vérifiez le serveur distant et le mode de connexion.' });
       }
       let result;
       try { result = await response.json(); } catch { return json(res, 502, { error: 'Réponse du relais invalide.' }); }
@@ -126,7 +138,7 @@ function createLocal(options = {}) {
   });
   return {
     server, listen: () => server.listen(port, '127.0.0.1'),
-    configureRelay: input => remote.configure({ ...input, streamKey }),
+    configureRelay: input => remote.configure({ ...input, streamKey: generatedStreamKey }),
     close: () => { platforms.close(); remote.close(); server.close(); }
   };
 }

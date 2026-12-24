@@ -6,6 +6,7 @@ const { X509Certificate, timingSafeEqual } = require('node:crypto');
 
 function createRemote(options = {}) {
   const localPort = options.localPort ?? 1935;
+  const enableTunnel = options.enableTunnel ?? true;
   let config = null;
   let listener = null;
   let connecting = false;
@@ -36,7 +37,10 @@ function createRemote(options = {}) {
         return undefined;
       }
     });
-    return { hostname: url.hostname, port: Number(url.port), address: url.host, password: input.password, agent };
+    return {
+      hostname: url.hostname, port: Number(url.port), address: url.host,
+      password: input.password, streamKey: input.streamKey, agent
+    };
   }
 
   function call(target, method, route, body) {
@@ -108,9 +112,13 @@ function createRemote(options = {}) {
       next = settings(input);
       const response = await call(next, 'GET', '/api/status');
       if (response.status !== 200) throw new Error('Accès au relais refusé. Vérifiez le mot de passe.');
-      const keyResponse = await call(next, 'POST', '/api/stream-key', { streamKey: input.streamKey });
-      if (keyResponse.status !== 200) throw new Error(keyResponse.data.error || 'Le relais a refusé la clé OBS.');
-      if (!listener) {
+      const active = ['waiting', 'live', 'stopping'].includes(response.data.state);
+      if (active && typeof response.data.streamKey === 'string') next.streamKey = response.data.streamKey;
+      else {
+        const keyResponse = await call(next, 'POST', '/api/stream-key', { streamKey: next.streamKey });
+        if (keyResponse.status !== 200) throw new Error(keyResponse.data.error || 'Le relais a refusé la clé OBS.');
+      }
+      if (enableTunnel && !listener) {
         const candidate = net.createServer(attach);
         await new Promise((resolve, reject) => {
           candidate.once('error', reject);
@@ -144,7 +152,11 @@ function createRemote(options = {}) {
   return {
     configure, close,
     isConfigured: () => !!config,
-    status: () => ({ connected: !!config, address: config?.address || '', error, localRtmpPort: listener?.address()?.port ?? localPort }),
+    status: () => ({
+      connected: !!config, address: config?.address || '', error,
+      localRtmpPort: enableTunnel ? listener?.address()?.port ?? localPort : null,
+      streamKey: config?.streamKey || ''
+    }),
     call: (method, route, body) => call(config, method, route, body)
   };
 }

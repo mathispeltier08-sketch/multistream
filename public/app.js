@@ -13,7 +13,7 @@ function render(data) {
   const labels = { idle: 'À l’arrêt', waiting: 'En attente d’OBS', live: 'Diffusion en cours', stopping: 'Arrêt en cours', error: 'Erreur' };
   $('#status').textContent = labels[data.state] || 'Inconnu';
   $('#dot').className = `dot ${data.state}`;
-  $('#obs-url').textContent = `rtmp://127.0.0.1:${data.rtmpPort}/live`;
+  $('#obs-url').textContent = data.rtmpUrl || `rtmp://127.0.0.1:${data.rtmpPort}/live`;
   const active = ['waiting', 'live', 'stopping'].includes(data.state);
   $('#start').disabled = busy || !relayOnline || active || !data.destinations.length;
   $('#stop').disabled = busy || !relayOnline || !active || data.state === 'stopping';
@@ -103,6 +103,7 @@ async function refreshRelay() {
   try {
     const status = await request('/api/relay');
     if (status.streamKey) $('#obs-key').textContent = status.streamKey;
+    if (status.rtmpUrl) $('#obs-url').textContent = status.rtmpUrl;
     $('#relay-status').textContent = status.connected
       ? status.error || `Relais connecté automatiquement : ${status.address}`
       : status.error || 'Relais non connecté. Lancez le fichier de démarrage du PC.';

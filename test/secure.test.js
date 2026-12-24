@@ -11,6 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createApp } = require('../server');
 const { createLocal } = require('../local');
+const { createRemote } = require('../remote');
 const { relayIdentity } = require('../identity');
 
 const password = 'abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG';
@@ -36,8 +37,8 @@ test('secure single-port relay requires the password and pinned certificate and 
   relay.listen();
   await once(relay.server, 'listening');
   let requests = 0;
-  relay.server.on('request', () => { requests++; });
-  const local = createLocal({ port: 0, localRtmpPort: 0 });
+  relay.apiServer.on('request', () => { requests++; });
+  const local = createLocal({ port: 0, remote: createRemote({ localPort: 0 }) });
   local.listen();
   await once(local.server, 'listening');
   t.after(async () => {
@@ -76,6 +77,13 @@ test('secure single-port relay requires the password and pinned certificate and 
   assert.equal((await post('/api/destinations', { name: 'Test', url: 'rtmp://example.com/live', key: 'secret' })).status, 200);
   assert.equal((await post('/api/start', {})).data.state, 'waiting');
   assert.ok(children[0].args.includes(`rtmp://127.0.0.1:${relay.status().rtmpPort}/live/${status.streamKey}`));
+  const secondClient = createRemote({ enableTunnel: false });
+  await secondClient.configure({
+    address, password, certificate,
+    streamKey: 'second-client-generated-stream-key-012345'
+  });
+  assert.equal(secondClient.status().streamKey, status.streamKey);
+  secondClient.close();
   const socket = net.createConnection({ host: '127.0.0.1', port: status.localRtmpPort });
   socket.on('error', () => {});
   await once(socket, 'connect');
@@ -85,4 +93,11 @@ test('secure single-port relay requires the password and pinned certificate and 
   socket.destroy();
   await post('/api/stop', {});
   assert.equal(children.length, 1);
+  const direct = net.createConnection({ host: '127.0.0.1', port: relay.server.address().port });
+  direct.on('error', () => {});
+  await once(direct, 'connect');
+  direct.write(Buffer.from([0x03, 0x11, 0x22, 0x33]));
+  const [directData] = await once(direct, 'data');
+  assert.deepEqual(directData, Buffer.from([0x03, 0x11, 0x22, 0x33]));
+  direct.destroy();
 });

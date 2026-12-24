@@ -115,7 +115,7 @@ function createApp(options = {}) {
 
   function status() {
     return {
-      state, message, rtmpPort,
+      state, message, rtmpPort, streamKey,
       destinations: destinations.map(({ id, name }) => ({ id, name }))
     };
   }
@@ -215,10 +215,10 @@ function createApp(options = {}) {
       if (pathname === '/api/start') start();
       else if (pathname === '/api/stop') stop();
       else if (pathname === '/api/stream-key') {
-        if (child) throw new Error('Arrêtez la session avant de modifier la clé OBS.');
         if (!body || typeof body.streamKey !== 'string' || !/^[a-zA-Z0-9_-]{32,128}$/.test(body.streamKey)) {
           throw new Error('Clé OBS invalide.');
         }
+        if (child && body.streamKey !== streamKey) throw new Error('Arrêtez la session avant de modifier la clé OBS.');
         streamKey = body.streamKey;
       }
       else if (pathname === '/api/destinations') {
@@ -242,10 +242,10 @@ function createApp(options = {}) {
       return json(res, 400, { error: error.message });
     }
   };
-  const server = publicMode
+  const apiServer = publicMode
     ? https.createServer(options.identity ?? relayIdentity(options.identityDirectory ?? path.join(ROOT, 'data')), handler)
     : http.createServer(handler);
-  if (publicMode) server.on('connect', (req, client, head) => {
+  if (publicMode) apiServer.on('connect', (req, client, head) => {
     if (req.url !== '/stream' || req.headers.origin || !authorized(req)) {
       client.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
       return;
@@ -275,14 +275,39 @@ function createApp(options = {}) {
     client.on('close', () => { upstream.destroy(); if (tunnel === current) tunnel = null; });
     upstream.on('close', () => { if (connected) client.destroy(); if (tunnel === current) tunnel = null; });
   });
+  const server = publicMode ? net.createServer(client => {
+    client.once('data', first => {
+      client.pause();
+      const targetPort = first[0] === 0x16 ? apiServer.address()?.port
+        : first[0] === 0x03 ? rtmpPort : undefined;
+      if (!targetPort) return client.destroy();
+      const upstream = net.createConnection({ host: '127.0.0.1', port: targetPort });
+      upstream.once('connect', () => {
+        upstream.write(first);
+        client.pipe(upstream);
+        upstream.pipe(client);
+        client.resume();
+      });
+      client.on('error', () => upstream.destroy());
+      client.on('close', () => upstream.destroy());
+      upstream.on('error', () => client.destroy());
+      upstream.on('close', () => client.destroy());
+    });
+  }) : apiServer;
+  if (publicMode) apiServer.on('error', error => server.emit('error', error));
   return {
-    server, status,
-    listen: () => server.listen(webPort, publicMode ? '0.0.0.0' : '127.0.0.1'),
+    server, apiServer, status,
+    listen: () => {
+      if (!publicMode) return server.listen(webPort, '127.0.0.1');
+      apiServer.listen(0, '127.0.0.1', () => server.listen(webPort, '0.0.0.0'));
+      return server;
+    },
     close: () => {
       shuttingDown = true;
       closeTunnel();
       if (child) child.kill();
       server.close();
+      if (publicMode) apiServer.close();
     }
   };
 }
@@ -307,7 +332,7 @@ if (require.main === module || (process.argv[1] && path.resolve(process.argv[1])
     });
     app.listen();
     app.server.on('listening', () => console.log(args.length
-      ? `Relais sécurisé actif sur le port ${app.server.address().port}. Certificat public : data/relay-cert.pem`
+      ? `API HTTPS et entrée RTMP actives sur le port ${app.server.address().port}. Certificat public : data/relay-cert.pem`
       : `Relais : http://127.0.0.1:${app.server.address().port}`));
     for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => app.close());
   } catch {

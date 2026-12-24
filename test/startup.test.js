@@ -47,12 +47,10 @@ test('local CLI connects with address, password and certificate', { timeout: 150
   relay.listen();
   await once(relay.server, 'listening');
   const localPort = await freePort();
-  let rtmpPort = await freePort();
-  while (rtmpPort === localPort) rtmpPort = await freePort();
   const child = spawn(process.execPath, [
     path.join(__dirname, '..', 'local.js'), '--address', `127.0.0.1:${relay.server.address().port}`,
     '--password', password, '--certificate', path.join(dir, 'relay-cert.pem')
-  ], { env: { ...process.env, PORT: String(localPort), LOCAL_RTMP_PORT: String(rtmpPort) }, stdio: 'ignore' });
+  ], { env: { ...process.env, PORT: String(localPort) }, stdio: 'ignore' });
   const childClosed = once(child, 'close');
   t.after(async () => {
     if (child.exitCode === null && child.signalCode === null) child.kill();
@@ -72,7 +70,7 @@ test('local CLI connects with address, password and certificate', { timeout: 150
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   assert.equal(status?.connected, true);
-  assert.equal(status.localRtmpPort, rtmpPort);
+  assert.equal(status.localRtmpPort, null);
   assert.match(status.streamKey, /^[a-zA-Z0-9_-]{32,128}$/);
   assert.equal(JSON.stringify(status).includes(password), false);
   async function post(route, body) {
@@ -96,4 +94,42 @@ test('local CLI rejects incomplete arguments without displaying the password', a
     assert.equal(`${error.stdout}${error.stderr}`.includes(password), false);
     return true;
   });
+});
+
+test('stream preparation starts the direct OBS relay without starting the web studio', { timeout: 15000 }, async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'multistream-direct-'));
+  const password = 'abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG';
+  const spawned = [];
+  fs.writeFileSync(path.join(dir, 'destinations.json'), JSON.stringify([{
+    id: '00000000-0000-4000-8000-000000000001', name: 'Test',
+    url: 'rtmp://example.com/live', key: 'secret'
+  }]));
+  const relay = createApp({
+    port: 0, publicMode: true, password, identityDirectory: dir, file: path.join(dir, 'destinations.json'),
+    spawn: (program, args, options) => {
+      const child = new EventEmitter();
+      child.stdout = new PassThrough();
+      child.kill = () => { queueMicrotask(() => child.emit('close', null)); return true; };
+      spawned.push({ program, args, options, child });
+      return child;
+    }
+  });
+  relay.listen();
+  await once(relay.server, 'listening');
+  t.after(async () => {
+    relay.close();
+    await once(relay.server, 'close');
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    path.join(__dirname, '..', 'prepare-stream.js'),
+    '--address', `127.0.0.1:${relay.server.address().port}`,
+    '--password', password,
+    '--certificate', path.join(dir, 'relay-cert.pem')
+  ], { timeout: 10000 });
+  const key = stdout.match(/Clé OBS : ([A-Za-z0-9_-]{32,128})/);
+  assert.ok(key);
+  assert.match(stdout, new RegExp(`Serveur OBS : rtmp://127\\.0\\.0\\.1:${relay.server.address().port}/live`));
+  assert.equal(stdout.includes(password), false);
+  assert.ok(spawned[0].args.includes(`rtmp://127.0.0.1:${relay.status().rtmpPort}/live/${key[1]}`));
 });

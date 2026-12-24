@@ -59,14 +59,13 @@ test('relay tracks progress, disallows edits while active and stops cleanly', as
   const calls = [];
   const { request } = await setup(t, fakeSpawn(calls));
   assert.equal((await request('/api/start', {})).status, 400);
-  for (const name of ['One', 'Two']) {
-    await request('/api/destinations', { name, url: 'rtmp://example.com/live', key: `key-${name}` });
-  }
+  await request('/api/destinations', { name: 'One', url: 'rtmp://example.com/live', key: 'key-One' });
+  await request('/api/destinations', { name: 'Two', url: 'rtmp://example.com/live/?token=one', key: 'key-Two?auth=two' });
   assert.equal((await request('/api/start', {})).data.state, 'waiting');
   assert.equal(calls.length, 1);
   assert.ok(calls[0].args.includes('rtmp://127.0.0.1:1935/live/stream'));
   assert.ok(calls[0].args.includes('rtmp://example.com/live/key-One'));
-  assert.ok(calls[0].args.includes('rtmp://example.com/live/key-Two'));
+  assert.ok(calls[0].args.includes('rtmp://example.com/live/key-Two?auth=two&token=one'));
   assert.equal(calls[0].options.stdio[2], 'ignore');
   assert.equal((await request('/api/destinations', { name: 'Three', url: 'rtmp://example.com', key: 'key' })).status, 400);
   calls[0].child.stdout.write('frame=1\nprogress=continue\n');

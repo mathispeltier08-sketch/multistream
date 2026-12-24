@@ -27,8 +27,8 @@
         <div><small>CLÉ OBS</small><code>stream</code></div>
       </div>
       <div class="actions">
-        <button id="start" type="button">Démarrer le relais</button>
-        <button id="stop" class="secondary" type="button">Arrêter</button>
+        <button id="start" type="button" disabled>Démarrer le relais</button>
+        <button id="stop" class="secondary" type="button" disabled>Arrêter</button>
       </div>
       <p class="hint">Le statut est global : vérifiez la réception sur chaque plateforme.</p>
     </section>
@@ -38,14 +38,47 @@
       <ul id="destinations"></ul>
       <p id="empty" class="empty">Aucune destination pour le moment.</p>
       <form id="form">
-        <label>Nom<input name="name" maxlength="80" placeholder="Ma plateforme" required></label>
-        <label>URL du serveur<input name="url" maxlength="2048" placeholder="rtmps://serveur.example/live" required></label>
-        <label>Clé de diffusion<input name="key" type="password" maxlength="1024" autocomplete="off" placeholder="Votre clé privée" required></label>
-        <button type="submit" class="secondary">Ajouter la destination</button>
+        <label>Nom<input name="name" maxlength="80" placeholder="Ma plateforme" required disabled></label>
+        <label>URL du serveur<input name="url" maxlength="2048" placeholder="rtmps://serveur.example/live" required disabled></label>
+        <label>Clé de diffusion<input name="key" type="password" maxlength="1024" autocomplete="off" placeholder="Votre clé privée" required disabled></label>
+        <button type="submit" class="secondary" disabled>Ajouter la destination</button>
       </form>
       <p class="hint">Les clés sont stockées en clair sur le serveur et ne sont pas affichées après l’ajout.</p>
     </section>
-    <footer>Connexion au serveur via un tunnel SSH privé</footer>
+
+    <section class="panel">
+      <div class="section-title"><div><p class="eyebrow">03 / COMPTES</p><h2>Titres et chat</h2></div></div>
+      <p>Connectez vos comptes pour modifier leurs titres et regrouper les messages dans ce studio. Un identifiant d’application développeur est nécessaire pour chaque plateforme : voir le README.</p>
+      <div id="platform-notice" role="alert" hidden></div>
+      <div class="platform">
+        <div><strong>Twitch</strong><p id="twitch-status" class="hint">Non connecté</p></div>
+        <label>Client ID Twitch<input id="twitch-client" autocomplete="off" placeholder="Identifiant de l’application"></label>
+        <div class="actions"><button type="button" class="secondary" id="twitch-connect">Connecter</button><button type="button" class="secondary" id="twitch-disconnect">Déconnecter</button></div>
+      </div>
+      <div class="platform">
+        <div><strong>YouTube</strong><p id="youtube-status" class="hint">Non connecté</p></div>
+        <label>Client ID Google<input id="youtube-client" autocomplete="off" placeholder="Identifiant OAuth"></label>
+        <div class="actions"><button type="button" class="secondary" id="youtube-connect">Connecter</button><button type="button" class="secondary" id="youtube-disconnect">Déconnecter</button></div>
+        <label>Direct YouTube<select id="youtube-broadcast"><option value="">Aucun direct sélectionné</option></select></label>
+        <button type="button" class="secondary" id="youtube-refresh">Actualiser les directs</button>
+      </div>
+      <div class="platform">
+        <strong>TikTok</strong>
+        <p class="hint">Diffusion via une destination RTMP si votre compte fournit une URL et une clé. Le titre et le chat TikTok restent à gérer sur TikTok.</p>
+      </div>
+      <form id="title-form" class="title-form">
+        <label>Titre du direct<input name="title" maxlength="100" required placeholder="Titre à appliquer"></label>
+        <div class="choices"><label><input type="checkbox" name="targets" value="twitch"> Twitch</label><label><input type="checkbox" name="targets" value="youtube"> YouTube</label></div>
+        <button type="submit">Modifier les titres</button>
+      </form>
+    </section>
+    <section class="panel">
+      <div class="section-title"><div><p class="eyebrow">04 / CONVERSATION</p><h2>Chat groupé</h2></div></div>
+      <p class="hint">Lecture seule · Twitch et YouTube · Les messages apparaissent dans leur ordre de réception.</p>
+      <div id="chat" class="chat" aria-live="polite"></div>
+      <p id="chat-empty" class="hint">Aucun message reçu pour le moment.</p>
+    </section>
+    <footer>Studio sur ce PC · Relais distant par tunnel SSH privé</footer>
   </main>
 </body>
 </html>

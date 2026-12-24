@@ -32,10 +32,17 @@ function validateDestination(input) {
   let parsed;
   try { parsed = new URL(url); } catch { throw new Error('URL RTMP invalide.'); }
   if (!['rtmp:', 'rtmps:'].includes(parsed.protocol) || !parsed.hostname ||
-      parsed.username || parsed.password || parsed.search || parsed.hash) {
-    throw new Error('Utilisez une URL RTMP/RTMPS sans identifiants, paramètres ni fragment.');
+      parsed.username || parsed.password || url.includes('#') || key.includes('#')) {
+    throw new Error('Utilisez une URL RTMP/RTMPS sans identifiants ni fragment.');
   }
-  return { id: randomUUID(), name, url: url.replace(/\/+$/, ''), key };
+  return { id: randomUUID(), name, url, key };
+}
+
+function outputUrl(target) {
+  const queryIndex = target.url.indexOf('?');
+  const base = (queryIndex < 0 ? target.url : target.url.slice(0, queryIndex)).replace(/\/+$/, '');
+  const query = queryIndex < 0 ? '' : target.url.slice(queryIndex + 1);
+  return `${base}/${target.key}${query ? `${target.key.includes('?') ? '&' : '?'}${query}` : ''}`;
 }
 
 function load(file) {
@@ -70,7 +77,7 @@ function save(file, destinations) {
 }
 
 function createApp(options = {}) {
-  const webPort = options.port ?? port(process.env.PORT, 3000);
+  const webPort = options.port ?? port(process.env.RELAY_PORT, 3001);
   const rtmpPort = options.rtmpPort ?? port(process.env.RTMP_PORT, 1935);
   const file = options.file ?? path.join(ROOT, 'data', 'destinations.json');
   const spawnProcess = options.spawn ?? spawn;
@@ -96,7 +103,7 @@ function createApp(options = {}) {
       '-listen', '1', '-i', `rtmp://127.0.0.1:${rtmpPort}/live/stream`];
     for (const target of destinations) {
       args.push('-map', '0:v:0?', '-map', '0:a:0?', '-c', 'copy', '-f', 'flv',
-        `${target.url}/${target.key}`);
+        outputUrl(target));
     }
     state = 'waiting';
     message = '';
@@ -165,12 +172,6 @@ function createApp(options = {}) {
     try {
       const pathname = new URL(req.url, 'http://127.0.0.1').pathname;
       if (req.method === 'GET' && pathname === '/api/status') return json(res, 200, status());
-      const assets = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/style.css': ['style.css', 'text/css; charset=utf-8'] };
-      if (req.method === 'GET' && assets[pathname]) {
-        const [name, type] = assets[pathname];
-        res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
-        return res.end(fs.readFileSync(path.join(ROOT, 'public', name)));
-      }
       if (req.method !== 'POST' || !pathname.startsWith('/api/')) return json(res, 404, { error: 'Introuvable.' });
       if (!req.headers['content-type'] || req.headers['content-type'].split(';')[0].trim().toLowerCase() !== 'application/json') {
         return json(res, 415, { error: 'JSON requis.' });
@@ -220,11 +221,11 @@ if (require.main === module) {
   try {
     const app = createApp();
     app.server.on('error', () => {
-      console.error('Impossible de démarrer le serveur web. Vérifiez le port et les permissions.');
+      console.error('Impossible de démarrer le serveur relais. Vérifiez le port et les permissions.');
       process.exitCode = 1;
     });
     app.listen();
-    app.server.on('listening', () => console.log(`Multistream : http://127.0.0.1:${app.server.address().port}`));
+    app.server.on('listening', () => console.log(`Relais : http://127.0.0.1:${app.server.address().port}`));
     for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => app.close());
   } catch {
     console.error('Impossible de démarrer : configuration ou port invalide.');

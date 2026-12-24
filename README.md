@@ -1,39 +1,61 @@
 # Multistream
 
-Application Node.js sur un serveur distant pour diffuser un flux OBS simultanément vers plusieurs serveurs RTMP/RTMPS avec FFmpeg, sans réencodage. L'interface s'utilise dans le navigateur du PC de stream, à travers un tunnel SSH.
+Deux applications Node.js : un **studio web sur le PC de stream** (destinations, titres et chat) et un **relais sur le serveur distant** (réception OBS et distribution RTMP avec FFmpeg). Le studio et OBS communiquent avec le relais par un tunnel SSH.
 
-## Installation
+## Préparation
 
-- Sur le serveur distant : Node.js 20 ou plus récent, et FFmpeg accessible dans le `PATH` (`ffmpeg -version`). FFmpeg doit inclure les protocoles RTMP et, pour RTMPS, TLS.
-- Sur le PC de stream : OBS Studio, un client SSH et un navigateur.
-- Un accès SSH au serveur et des comptes disposant de clés de diffusion.
+- Sur les deux machines : Node.js 20 ou plus récent et une copie de ce dépôt, sur la même branche. Aucun paquet npm n'est nécessaire.
+- Sur le serveur : FFmpeg accessible dans le `PATH` (`ffmpeg -version`), avec les protocoles RTMP et TLS/RTMPS.
+- Sur le PC : OBS Studio, un navigateur et un client SSH ; un accès SSH au serveur autorisant les transferts TCP.
 
-Sur le serveur, récupérer ce dépôt et lancer `npm start` dans son dossier. Aucun paquet npm n'est nécessaire. Pour sélectionner un autre exécutable FFmpeg, définir la variable d'environnement `FFMPEG_PATH` avant le démarrage ; `PORT` permet de changer le port web et `RTMP_PORT` le port d'entrée OBS.
-
-Sur le PC de stream, ouvrir un terminal et garder cette commande active (remplacer `utilisateur` et `serveur` par vos informations SSH) :
+Sur le **serveur distant**, dans le dossier du dépôt :
 
 ```text
-ssh -N -L 127.0.0.1:3000:127.0.0.1:3000 -L 127.0.0.1:1935:127.0.0.1:1935 utilisateur@serveur
+npm run start:relay
 ```
 
-Le serveur SSH doit autoriser le transfert TCP. Si un port est déjà utilisé sur le PC, adapter le port local (le premier numéro après `127.0.0.1:`) et utiliser ce même port dans le navigateur ou OBS. Si les ports du serveur sont modifiés avec `PORT` ou `RTMP_PORT`, adapter les derniers numéros de la commande SSH. Ouvrir ensuite <http://127.0.0.1:3000> sur le PC. Si la connexion SSH se ferme, le navigateur et OBS perdent l'accès au relais. Laisser également `npm start` actif sur le serveur.
+Sur le **PC de stream**, ouvrir un terminal et garder ce tunnel actif, en remplaçant `utilisateur` et `serveur` :
 
-## Diffuser
+```text
+ssh -N -L 127.0.0.1:3001:127.0.0.1:3001 -L 127.0.0.1:1935:127.0.0.1:1935 utilisateur@serveur
+```
 
-1. Ajouter chaque destination avec son URL serveur (par exemple `rtmps://serveur.example/live`) et sa clé de diffusion, puis cliquer sur **Démarrer**.
-2. Dans OBS sur le PC de stream, choisir un service de diffusion personnalisé : serveur `rtmp://127.0.0.1:1935/live` (adapter au port local du tunnel si nécessaire), clé `stream`. Démarrer la diffusion dans OBS.
-3. Le statut passe de « En attente d'OBS » à « Diffusion en cours » lorsque FFmpeg produit une progression. Arrêter depuis l'application avant de modifier les destinations ; relancer après une déconnexion OBS.
+Dans un autre terminal du PC, dans la copie locale du dépôt :
 
-FFmpeg copie les pistes audio/vidéo sans conversion : le format, la résolution et le débit réglés dans OBS doivent convenir **à toutes** les plateformes. Le débit sortant total correspond approximativement au débit OBS multiplié par le nombre de destinations. Vérifier la compatibilité des plateformes, notamment H.264/AAC et RTMPS, avant un direct.
+```text
+npm start
+```
 
-## Limites et sécurité
+Ouvrir <http://localhost:3000/> sur le PC. Si SSH se ferme, le studio et OBS perdent l'accès au relais. Laisser les trois commandes actives pendant le direct. `PORT` change le port du studio local, `RELAY_PORT` le port API du relais distant, `RELAY_TUNNEL_PORT` le port local du tunnel API et `RTMP_PORT` le port RTMP distant. Adapter aussi les ports dans la commande SSH ; OBS utilise le port **local** du tunnel RTMP. `FFMPEG_PATH` sélectionne l'exécutable FFmpeg sur le serveur.
 
-Sur le serveur, l'interface et l'entrée RTMP écoutent uniquement sur `127.0.0.1` ; sur le PC, les deux extrémités du tunnel écoutent également sur `127.0.0.1`. SSH chiffre et authentifie le transport entre les machines. L'interface et le flux OBS n'ont pas d'authentification propre : tout autre processus local sur l'une des deux machines peut y accéder. Ne pas exposer ces ports sur le réseau et ne pas utiliser ce logiciel sur une machine partagée non fiable. Protéger l'accès SSH et vérifier l'identité du serveur.
+## Diffusion
 
-Les clés sont enregistrées **en clair sur le serveur** dans `data/destinations.json`, ignoré par Git. Sur Unix, le dossier et le fichier sont créés avec des permissions restrictives ; sur Windows ils héritent des permissions du dossier utilisateur : vérifier les ACL et chiffrer le disque si nécessaire. Les clés ne sont pas renvoyées à l'interface ni écrites dans les journaux de l'application, mais les URL complètes sont visibles dans les arguments du processus FFmpeg pour les utilisateurs ou outils système autorisés. Ne pas partager le fichier de configuration ou une capture des processus.
+1. Dans le studio, ajouter chaque destination avec son URL serveur RTMP/RTMPS et sa clé, puis cliquer sur **Démarrer le relais**. TikTok peut être ajouté de cette manière si le compte fournit une URL et une clé RTMP ; ces informations peuvent changer selon le direct et l'éligibilité du compte.
+2. Dans OBS, choisir un service personnalisé : serveur `rtmp://127.0.0.1:1935/live` (adapter au port local du tunnel), clé `stream`. Démarrer le direct dans OBS.
+3. Le statut passe de « En attente d'OBS » à « Diffusion en cours » lorsque FFmpeg produit une progression. Il est global : vérifier la réception sur chaque plateforme. Pour modifier les destinations, arrêter le relais ; après une déconnexion OBS, relancer la session.
 
-Le statut est global, pas une confirmation individuelle de réception par chaque plateforme. Si FFmpeg ou une sortie échoue, toute la session s'arrête et l'interface affiche une erreur générique sans clé ; corriger le problème puis redémarrer. Il n'y a pas de reconnexion automatique, de file d'attente, de transcodage ni de reprise après redémarrage. Vérifier le direct sur chaque plateforme.
+FFmpeg copie les pistes sans conversion : le format, la résolution et le débit OBS doivent convenir **à toutes** les plateformes. Le débit sortant du serveur correspond approximativement au débit OBS multiplié par le nombre de destinations. Vérifier la compatibilité des plateformes, notamment H.264/AAC et RTMPS. Une erreur FFmpeg ou de sortie arrête toute la session ; il n'y a pas de reconnexion automatique, transcodage ou reprise après redémarrage.
+
+## Titres et chat groupé
+
+Le studio regroupe en lecture seule les messages Twitch et YouTube dans leur ordre d'arrivée. Il peut modifier le titre Twitch et celui du direct YouTube sélectionné, indépendamment de la configuration RTMP. Les autorisations sont conservées en mémoire sur le PC uniquement et doivent être renouvelées après expiration ou redémarrage du studio. Les messages sont limités aux 200 derniers en mémoire.
+
+Pour Twitch, créer une application dans la [console développeur Twitch](https://dev.twitch.tv/console/apps) avec l'URL de redirection exacte `http://localhost:3000/`, puis saisir son **Client ID** dans le studio et autoriser `chat:read` et `channel:manage:broadcast`. Le chat suivi est celui du compte connecté. Il n'est pas nécessaire de saisir le secret de l'application.
+
+Pour YouTube, activer YouTube Data API v3 dans un projet [Google Cloud](https://console.cloud.google.com/), configurer l'écran de consentement et créer un client OAuth **application Web** avec l'origine `http://localhost:3000` et l'URL de redirection exacte `http://localhost:3000/`. Saisir son **Client ID** et autoriser `youtube.force-ssl` ; cette autorisation permet de modifier les données YouTube, pas seulement le titre. Selon l'état de publication du projet, Google peut limiter la connexion aux utilisateurs de test et demander une vérification. Créer le direct dans YouTube, actualiser la liste et sélectionner le direct à utiliser ; l'API et son quota doivent permettre l'accès au chat. Le chat peut être indisponible avant le direct.
+
+Si le port ou l'hôte du studio change, enregistrer l'origine et l'URL de redirection correspondantes chez chaque fournisseur. Les titres sont mis à jour séparément : le résultat indique tout échec partiel.
+
+**TikTok :** la diffusion est possible via les identifiants RTMP fournis par TikTok à un compte éligible. La modification du titre et la récupération du chat TikTok ne sont pas prises en charge ; les gérer dans TikTok. Aucune connexion TikTok non officielle ni service tiers n'est utilisé.
+
+## Sécurité
+
+Les services écoutent uniquement sur `127.0.0.1`, ainsi que les extrémités locales du tunnel SSH. SSH chiffre et authentifie le transport entre les machines. Ni le studio, ni l'API du relais, ni le flux OBS local n'ont de mot de passe propre : un autre processus local peut y accéder. Ne pas exposer ces ports et ne pas utiliser de machine partagée non fiable. Protéger l'accès SSH et vérifier l'identité du serveur.
+
+Les clés de diffusion sont stockées **en clair sur le serveur** dans `data/destinations.json`, ignoré par Git. Sur Unix, le dossier et le fichier sont créés avec des permissions restrictives ; sur Windows, vérifier les ACL héritées. Chiffrer le disque si nécessaire. Les clés ne sont pas renvoyées à l'interface ni écrites dans les journaux de l'application, mais les URL complètes sont visibles dans les arguments du processus FFmpeg par les utilisateurs ou outils système autorisés. Ne pas partager le fichier de configuration ou une capture des processus.
+
+Les jetons Twitch/Google sont transmis par le navigateur au studio local après consentement, conservés en mémoire et jamais envoyés au relais. Ils donnent accès aux comptes selon les permissions accordées : ne pas exposer le studio ni partager sa session.
 
 ## Tests
 
-Exécuter `npm test`. Les tests de base simulent FFmpeg. Pour inclure un test local avec FFmpeg réel et deux récepteurs RTMP, définir `FFMPEG_TEST_PATH` comme chemin vers l'exécutable FFmpeg avant de lancer les tests. Un essai avec OBS, le tunnel SSH et les plateformes reste nécessaire avant un direct.
+Exécuter `npm test`. Les tests simulent les API des plateformes ; pour inclure un test local avec FFmpeg réel et deux récepteurs RTMP, définir `FFMPEG_TEST_PATH` comme chemin vers l'exécutable FFmpeg avant de lancer les tests. Un essai avec les comptes, OBS, le tunnel SSH et les plateformes reste nécessaire avant un direct.

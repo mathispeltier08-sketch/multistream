@@ -28,6 +28,7 @@ test('secure single-port relay requires the password and pinned certificate and 
     spawn: (_program, args) => {
       const child = new EventEmitter();
       child.stdout = new PassThrough();
+      child.stderr = new PassThrough();
       child.kill = () => { queueMicrotask(() => child.emit('close', null)); return true; };
       child.args = args;
       children.push(child);

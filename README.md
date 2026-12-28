@@ -44,7 +44,9 @@ Remplacer l'adresse et `MOT_DE_PASSE` par ceux du relais. Conserver ce fichier p
 2. Dans OBS, choisis un service personnalisé : serveur `rtmp://terre.hynoshield.com:33277/live`, clé égale au contenu de `data/stream-key.txt` (ou à la valeur affichée dans la console HynoShield). Enregistre ces paramètres dans OBS ; la clé ne change pas au redémarrage du Node.js.
 3. OBS envoie directement au serveur ; aucun navigateur ou studio sur le PC n'est dans le chemin vidéo. Le relais utilise FFmpeg en copie de flux (`-c copy`) : aucune piste vidéo ou audio n'est décodée ni réencodée.
 
-FFmpeg copie les pistes sans conversion : le format, la résolution et le débit OBS doivent convenir **à toutes** les plateformes. Le débit sortant du serveur correspond approximativement au débit OBS multiplié par le nombre de destinations. Vérifier la compatibilité des plateformes, notamment H.264/AAC et RTMPS. Une erreur FFmpeg ou de sortie arrête la session sans tentative automatique ; en revanche, une déconnexion normale d'OBS fait préparer une nouvelle entrée RTMP. Il n'y a pas de transcodage.
+FFmpeg copie les pistes sans conversion : le format, la résolution et le débit OBS doivent convenir **à toutes** les plateformes. Le débit sortant du serveur correspond approximativement au débit OBS multiplié par le nombre de destinations. Vérifier la compatibilité des plateformes, notamment H.264/AAC et RTMPS.
+
+Les sorties RTMP et RTMPS sont isolées : si une destination échoue, elle est désactivée pour la session et les autres continuent. Le studio signale la destination en erreur lorsque FFmpeg permet de l'identifier. Pour la réessayer, arrêter puis redémarrer le relais. Une sortie lente peut perdre des paquets afin de ne pas bloquer les autres. Si toutes les sorties échouent ou si FFmpeg lui-même s'arrête, le direct est interrompu. Une déconnexion normale d'OBS prépare une nouvelle entrée RTMP. FFmpeg doit inclure RTMPS et disposer des certificats système nécessaires ; cette prise en charge ne garantit pas que le serveur puisse joindre ou authentifier une plateforme.
 
 ## Titres et chat groupé
 
@@ -70,4 +72,4 @@ Les jetons Twitch/Google sont transmis par le navigateur au studio local après 
 
 ## Tests
 
-Exécuter `npm test`. Les tests simulent les API des plateformes ; pour inclure un test local avec FFmpeg réel et deux récepteurs RTMP, définir `FFMPEG_TEST_PATH` comme chemin vers l'exécutable FFmpeg avant de lancer les tests. Un essai avec les comptes, OBS, Pterodactyl et les plateformes reste nécessaire avant un direct.
+Exécuter `npm test`. Les tests simulent les API des plateformes ; pour inclure le test local avec FFmpeg réel, définir `FFMPEG_TEST_PATH` comme chemin vers l'exécutable FFmpeg avant de lancer les tests. Il vérifie RTMP, RTMPS et l'isolation d'une sortie en échec ; son certificat TLS local n'est pas vérifié. Un essai avec les comptes, OBS, Pterodactyl et les plateformes reste nécessaire avant un direct.

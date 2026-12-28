@@ -35,6 +35,7 @@ function fakeSpawn(calls) {
   return (program, args, options) => {
     const child = new EventEmitter();
     child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
     child.kill = () => { queueMicrotask(() => child.emit('close', null)); return true; };
     calls.push({ program, args, options, child });
     return child;
@@ -66,14 +67,30 @@ test('relay tracks progress, disallows edits while active and stops cleanly', as
   assert.equal((await request('/api/start', {})).data.state, 'waiting');
   assert.equal(calls.length, 1);
   assert.ok(calls[0].args.includes(`rtmp://127.0.0.1:1935/live/${streamKey}`));
-  assert.ok(calls[0].args.includes('rtmp://example.com/live/key-One'));
-  assert.ok(calls[0].args.includes('rtmp://example.com/live/key-Two?auth=two&token=one'));
-  assert.equal(calls[0].options.stdio[2], 'ignore');
+  assert.ok(calls[0].args.at(-1).includes('rtmp://example.com/live/key-One'));
+  assert.ok(calls[0].args.at(-1).includes('rtmp://example.com/live/key-Two?auth=two&token=one'));
   assert.equal((await request('/api/destinations', { name: 'Three', url: 'rtmp://example.com', key: 'key' })).status, 400);
   calls[0].child.stdout.write('frame=1\nprogress=continue\n');
   assert.equal((await request('/api/status')).data.state, 'live');
   await request('/api/stop', {});
   assert.equal((await request('/api/status')).data.state, 'idle');
+});
+
+test('reports a failed destination without exposing FFmpeg diagnostics or keys', async t => {
+  const calls = [];
+  const { request } = await setup(t, fakeSpawn(calls));
+  await request('/api/destinations', { name: 'Good', url: 'rtmp://example.com/live', key: 'secret-good' });
+  await request('/api/destinations', { name: 'Bad', url: 'rtmps://example.com/live', key: 'secret-bad' });
+  await request('/api/start', {});
+  calls[0].child.stderr.write('[fifo @ 123] Error opening rtmps://example.com/live/secret-');
+  calls[0].child.stderr.write('bad: connection refused\n');
+  const status = (await request('/api/status')).data;
+  assert.deepEqual(status.destinations.map(target => target.failed), [false, true]);
+  assert.equal(JSON.stringify(status).includes('secret-bad'), false);
+  assert.equal(status.state, 'waiting');
+  await request('/api/stop', {});
+  const restarted = (await request('/api/start', {})).data;
+  assert.deepEqual(restarted.destinations.map(target => target.failed), [false, false]);
 });
 
 test('unexpected relay exit reports a generic error, without keys', async t => {

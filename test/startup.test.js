@@ -39,6 +39,7 @@ test('local CLI connects with address, password and certificate', { timeout: 150
     spawn: (program, args, options) => {
       const child = new EventEmitter();
       child.stdout = new PassThrough();
+      child.stderr = new PassThrough();
       child.kill = () => { queueMicrotask(() => child.emit('close', null)); return true; };
       spawned.push({ program, args, options, child });
       return child;
@@ -112,6 +113,7 @@ test('public relay persists its OBS key and starts autonomously after a restart'
       spawn: (program, args, options) => {
         const child = new EventEmitter();
         child.stdout = new PassThrough();
+        child.stderr = new PassThrough();
         child.kill = () => { queueMicrotask(() => child.emit('close', null)); return true; };
         spawned.push({ program, args, options, child });
         return child;

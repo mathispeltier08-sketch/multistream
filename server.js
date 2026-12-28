@@ -48,6 +48,10 @@ function outputUrl(target) {
   return `${base}/${target.key}${query ? `${target.key.includes('?') ? '&' : '?'}${query}` : ''}`;
 }
 
+function teeUrl(target) {
+  return `[f=flv:onfail=ignore]${outputUrl(target).replace(/[\\'|]/g, '\\$&')}`;
+}
+
 function load(file) {
   let raw;
   try { raw = fs.readFileSync(file, 'utf8'); }
@@ -120,6 +124,7 @@ function createApp(options = {}) {
   let stopping = false;
   let shuttingDown = false;
   let tunnel = null;
+  let failedDestinations = new Set();
 
   function authorized(req) {
     const header = req.headers.authorization || '';
@@ -137,24 +142,25 @@ function createApp(options = {}) {
   function status() {
     return {
       state, message, rtmpPort, streamKey,
-      destinations: destinations.map(({ id, name }) => ({ id, name }))
+      destinations: destinations.map(({ id, name }) => ({ id, name, failed: failedDestinations.has(id) }))
     };
   }
 
   function start() {
     if (child) throw new Error('Une session est déjà active.');
     if (!destinations.length) throw new Error('Ajoutez au moins une destination.');
-    const args = ['-hide_banner', '-loglevel', 'quiet', '-nostdin', '-progress', 'pipe:1',
-      '-listen', '1', '-i', `rtmp://127.0.0.1:${rtmpPort}/live/${streamKey}`];
-    for (const target of destinations) {
-      args.push('-map', '0:v:0?', '-map', '0:a:0?', '-c', 'copy', '-f', 'flv',
-        outputUrl(target));
-    }
+    const outputs = destinations.slice();
+    const args = ['-hide_banner', '-loglevel', 'warning', '-nostdin', '-progress', 'pipe:1',
+      '-listen', '1', '-i', `rtmp://127.0.0.1:${rtmpPort}/live/${streamKey}`,
+      '-map', '0:v:0?', '-map', '0:a:0?', '-c', 'copy', '-flags', '+global_header',
+      '-f', 'tee', '-use_fifo', '1', '-fifo_options', 'drop_pkts_on_overflow=1:restart_with_keyframe=1',
+      outputs.map(teeUrl).join('|')];
     state = 'waiting';
     message = '';
     stopping = false;
+    failedDestinations = new Set();
     try {
-      child = spawnProcess(ffmpeg, args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+      child = spawnProcess(ffmpeg, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     } catch {
       state = 'error';
       message = 'Impossible de lancer FFmpeg. Vérifiez son installation.';
@@ -167,6 +173,19 @@ function createApp(options = {}) {
       if (/(?:^|\n)progress=continue(?:\r?\n|$)/.test(pending)) {
         if (child === process && !stopping) state = 'live';
         pending = '';
+      }
+    });
+    let errors = '';
+    process.stderr.on('data', chunk => {
+      errors += chunk.toString();
+      const lines = errors.split(/\r?\n/);
+      errors = lines.pop().slice(-8192);
+      for (const line of lines) {
+        const match = /^\[tee @ [^\]]+\] Slave muxer #(\d+) failed:/.exec(line);
+        const opening = /^\[fifo @ [^\]]+\] Error opening (.*): /.exec(line);
+        const matches = opening ? outputs.filter(target => outputUrl(target) === opening[1]) : [];
+        const target = match ? outputs[Number(match[1])] : matches.length === 1 ? matches[0] : null;
+        if (target && child === process) failedDestinations.add(target.id);
       }
     });
     process.on('error', () => {

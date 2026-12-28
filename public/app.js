@@ -25,7 +25,7 @@ function render(data) {
   for (const destination of data.destinations) {
     const item = document.createElement('li');
     const name = document.createElement('span');
-    name.textContent = destination.name;
+    name.textContent = destination.failed ? `${destination.name} - sortie désactivée (erreur)` : destination.name;
     const button = document.createElement('button');
     button.textContent = 'Supprimer';
     button.type = 'button';
